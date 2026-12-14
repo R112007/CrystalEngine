@@ -22,7 +22,7 @@ public interface WorldNode{
         public volatile boolean owner;
         public final ConcurrentLinkedQueue<Frame> output = new ConcurrentLinkedQueue<>();
         public final AtomicInteger queued = new AtomicInteger();
-        public volatile boolean accepted, closed;
+        public volatile boolean accepted, closed, transferred;
         public volatile String destination;
 
         public Link(String address, boolean owner){

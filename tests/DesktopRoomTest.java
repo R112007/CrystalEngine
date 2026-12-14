@@ -109,14 +109,16 @@ public class DesktopRoomTest{
                 netClient.roomSectors.clear();
                 mobile = true;
             }
-            ui.paused.show();
+            ui.pauseMenu().show();
+            if(ui.paused.isShown()) throw new AssertionError("Mod-visible pause menu");
             click(Core.bundle.get("planetmap"));
-            if(!ui.planet.isShown()) throw new AssertionError("Planet blocked");
+            if(ui.planet.isShown()) throw new AssertionError("Mod-visible planet");
+            if(!ui.campaignPlanet().isShown()) throw new AssertionError("Planet blocked");
             if(!owner && !standby) mobile = false;
-            ui.planet.selectSector(SectorPresets.crateredBattleground.sector);
-            if(ui.planet.selected != null) throw new AssertionError("Distant sector visible");
-            ui.planet.selectSector(target);
-            if(ui.planet.selected != target) throw new AssertionError("Missing next sector");
+            ui.campaignPlanet().selectSector(SectorPresets.crateredBattleground.sector);
+            if(ui.campaignPlanet().selected != null) throw new AssertionError("Distant sector visible");
+            ui.campaignPlanet().selectSector(target);
+            if(ui.campaignPlanet().selected != target) throw new AssertionError("Missing next sector");
             mark(owner ? "host-view" : "guest-view");
             since = Time.millis();
             step = 3;
@@ -134,7 +136,7 @@ public class DesktopRoomTest{
             if(owner) mindustry.gen.Call.serverPacketReliable("crystal-research", target.preset.name);
             step = 10;
         }else if(step == 10 && target.preset.unlockedHost() && Time.timeSinceMillis(since) > 900){
-            if(!ui.planet.isShown()) throw new AssertionError("No planet");
+            if(!ui.campaignPlanet().isShown()) throw new AssertionError("No planet");
             if(initiator){
                 mark("planet");
                 click(Core.bundle.get("sectors.launch"));
@@ -148,6 +150,8 @@ public class DesktopRoomTest{
         }else if(step == 4 && !initiator && netClient.roomSectors.get(target, -1) >= 0 && sync.child("launched").exists()){
             if(state.getSector() != SectorPresets.groundZero.sector) throw new AssertionError("Moved both players");
             if(standby ? state.rules.defaultTeam.core().items.get(Items.copper) != 3000 : state.rules.defaultTeam.core().items.get(Items.copper) >= 3000) throw new AssertionError("No charge");
+            arc.struct.Seq<String> messages = Reflect.get(ui.chatfrag, "messages");
+            if(messages.contains(m -> m.contains("has disconnected."))) throw new AssertionError("False disconnect on transfer");
             mark("stayed");
             click(Core.bundle.get("sectors.go"));
             step = 8;
@@ -171,11 +175,12 @@ public class DesktopRoomTest{
             step = 2;
         }else if(step == 2 && sync.child("guest-ready").exists() && (owner || Blocks.conveyor.unlockedHost())){
             ui.research.show();
+            if(ui.research.isShown() || !ui.campaignResearch().isShown()) throw new AssertionError("Mod-visible research");
             since = Time.millis();
             step = 3;
         }else if(step == 3 && Time.timeSinceMillis(since) > 600){
             var block = owner ? Blocks.conveyor : Blocks.junction;
-            var button = ui.research.find(e -> e.userObject == block.techNode);
+            var button = ui.campaignResearch().find(e -> e.userObject == block.techNode);
             if(button == null || !button.visible) throw new AssertionError("Missing node " + block);
             if(netClient.roomOwner != owner) throw new AssertionError("Wrong research permission");
             if(owner){
@@ -189,10 +194,10 @@ public class DesktopRoomTest{
         }else if(step == 4 && Blocks.conveyor.unlockedHost() && Time.timeSinceMillis(since) > 1200){
             if(Blocks.junction.unlockedHost() || copper != 2 || paid != 0)
                 throw new AssertionError("Unexpected research or charge");
-            ui.research.hide();
+            ui.campaignResearch().hide();
             if(!owner){
                 ui.planet.show();
-                ui.planet.selectSector(SectorPresets.frozenForest.sector);
+                ui.campaignPlanet().selectSector(SectorPresets.frozenForest.sector);
             }
             since = Time.millis();
             step = 8;
@@ -340,7 +345,7 @@ public class DesktopRoomTest{
             since = Time.millis();
             step = 2;
         }else if(owner && step == 2 && sync.child("guest-ready").exists() && Time.timeSinceMillis(since) > 1500){
-            ui.paused.show();
+            ui.pauseMenu().show();
             click("切换地图");
             step = 7;
         }else if(owner && step == 7 && Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) != null){

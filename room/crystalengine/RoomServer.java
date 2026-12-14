@@ -260,6 +260,7 @@ public final class RoomServer implements NetListener{
                     active.destination = null;
                     current.message(active, "[scarlet]Transfer failed.");
                 }else if(pending.accepted && !active.closed){
+                    active.transferred = true;
                     current.leave(active);
                     active = pending;
                     current = next;

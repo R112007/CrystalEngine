@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: R112007 <1828746771@qq.com>
 Date: Mon, 14 Dec 2026 17:26:34 +0800
-Subject: [PATCH 03/14] Resolve Packr and platform runtime paths from JDK_DIR
+Subject: [PATCH 03/15] Resolve Packr and platform runtime paths from JDK_DIR
  or engine cache
 
 ---

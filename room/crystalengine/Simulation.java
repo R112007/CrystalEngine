@@ -339,6 +339,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 progress.sendPaid((key, amount) -> Call.clientPacketReliable(peer, "crystal-paid", key + "\t" + amount));
             }
             if(!peer.transfer) showMaps.get(peer);
+            peer.transfer = false;
             e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天");
         });
         Events.fire(new ServerLoadEvent());
@@ -705,6 +706,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         int menuSize;
         boolean menuOpen, transfer;
         Peer(Link link){ super(link.address); this.link = link; }
+        public boolean isWorldTransfer(){ return transfer || link.transferred; }
         public boolean isConnected(){ return !link.closed; }
         public void close(){ link.closed = true; }
         public void send(Object packet, boolean reliable){
