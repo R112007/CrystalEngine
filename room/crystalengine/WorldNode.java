@@ -77,6 +77,8 @@ public interface WorldNode{
         }
     }
 
+    /** Immutable campaign location published after loading, empty for custom maps. */
+    String sectorKey();
     void configure(Progress progress, String owner, Object context);
     CompletableFuture<Void> start(Path root, String id, Path source, java.util.Map<String, WorldNode> worlds, int port);
     CompletableFuture<Void> barrier();

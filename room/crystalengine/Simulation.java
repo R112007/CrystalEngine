@@ -34,6 +34,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     private Map<String, WorldNode> worlds;
     private boolean syncing;
     private Progress progress;
+    private volatile String sectorKey = "";
+
+    public String sectorKey(){ return sectorKey; }
     private String secret;
     private Object context;
 
@@ -163,7 +166,13 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[[") + "[]\n输入 /world 可再次打开", buttons);
         };
         netServer.addPacketHandler("crystal-room", (p, request) -> {
-            if("menu".equals(request) && p.con instanceof Peer peer && !peer.menuOpen) showMaps.get(peer);
+            if(!(p.con instanceof Peer peer) || !peer.hasConnected || request == null) return;
+            if("menu".equals(request)){
+                showMaps.get(peer);
+            }else if(request.startsWith("map ")){
+                int index = Strings.parseInt(request.substring(4), -1);
+                if(index >= 0 && index < ids.length) RoomTravel.move(p, ids[index]);
+            }
         });
         netServer.clientCommands.<Player>register("world", "[id...]", "List or change maps.", (args, p) -> {
             if(!(p.con instanceof Peer peer) || !peer.hasConnected) return;
@@ -182,28 +191,28 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             String line = "[accent][[" + id.replace("[", "[[") + "][] " + netServer.chatFormatter.format(p, message);
             worlds.values().forEach(w -> w.broadcast(line));
         });
-        netServer.clientCommands.<Player>register("research", "<name...>", "Research using this sector's core.", (args, p) -> {
-            if(!(p.con instanceof Peer peer) || !peer.link.owner || !state.isCampaign() || progress == null){
-                p.sendMessage("[scarlet]仅战役房主可以研究。");
+        Cons2<Player, String> research = (p, name) -> {
+            if(!(p.con instanceof Peer peer) || !peer.link.owner || !peer.hasConnected || peer.link.destination != null || !state.isCampaign() || progress == null){
+                Call.infoToast(p.con, "[scarlet]仅战役房主可以研究。", 3f);
                 return;
             }
             var root = state.getSector().planet.techTree;
-            var node = mindustry.content.TechTree.all.find(n -> root != null && n.rootNode == root && n.content.name.equals(args[0]));
+            var node = mindustry.content.TechTree.all.find(n -> root != null && n.rootNode == root && n.content.name.equals(name));
             var core = state.rules.defaultTeam.core();
             if(node == null || core == null || p.team() != state.rules.defaultTeam){
-                p.sendMessage("[scarlet]请检查科技内部名称、当前星球和队伍。");
+                Call.infoToast(p.con, "[scarlet]请检查科技内部名称、当前星球和队伍。", 3f);
                 return;
             }
             if(node.content.unlocked() || node.parent == null || !node.parent.content.unlocked() ||
                 node.objectives.contains(o -> !objectiveMet(o))){
-                p.sendMessage("[scarlet]已研究或未满足前置条件。");
+                Call.infoToast(p.con, "[scarlet]已研究或未满足前置条件。", 3f);
                 return;
             }
             var cost = mindustry.type.ItemStack.copy(node.requirements);
             for(int i = 0; i < cost.length; i++){
                 cost[i].amount = Math.max(0, cost[i].amount - node.finishedRequirements[i].amount);
                 if(core.items.get(cost[i].item) < cost[i].amount){
-                    p.sendMessage("[scarlet]本图核心不足，需要 " + cost[i].item.name + " " + cost[i].amount);
+                    Call.infoToast(p.con, "[scarlet]本图核心不足，需要 " + cost[i].item.name + " " + cost[i].amount, 3f);
                     return;
                 }
             }
@@ -216,7 +225,10 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 node.content.unlock();
             }
             p.sendMessage("[green]已研究 " + node.content.name);
-        });
+        };
+        netServer.addPacketHandler("crystal-research", research);
+        netServer.clientCommands.<Player>register("research", "<name...>", "Research using this sector's core.",
+            (args, p) -> research.get(p, args[0]));
         netServer.clientCommands.<Player>register("ship", "<number> <item> <amount>", "Transfer core inventory.", (args, p) -> {
             int n = Strings.parseInt(args[0], -1), amount = Strings.parseInt(args[2], -1);
             var item = content.item(args[1]);
@@ -246,7 +258,10 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         });
         Events.on(PlayerJoin.class, e -> {
             if(!(e.player.con instanceof Peer peer)) return;
-            Call.clientPacketReliable(peer, "crystal-room", "1");
+            // Preserve the menu order, including empty entries for non-campaign maps.
+            StringBuilder locations = new StringBuilder(peer.link.owner ? "2-owner" : "2");
+            for(String name : ids) locations.append('\n').append(worlds.get(name).sectorKey());
+            Call.clientPacketReliable(peer, "crystal-room", locations.toString());
             if(!peer.transfer) showMaps.get(peer);
             e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天");
         });
@@ -277,6 +292,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 state.set(GameState.State.playing);
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
+            if(state.isCampaign()) sectorKey = state.getSector().planet.name + "/" + state.getSector().id;
             net.host(port);
             if(progress != null && state.isCampaign()){
                 if(file == source && unlocks.exists()){

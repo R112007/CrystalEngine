@@ -30,7 +30,8 @@ Android 应用名为 CrystalEngine，包名为 `io.r112007.crystalengine`，可�
 - 房主可对本图在线玩家执行 `/roomadmin grant 玩家名` 或 `/roomadmin revoke 玩家名`。管理员变更和 UUID、IP 封禁事件会同步到运行中的其他地图。
 - 管理员在默认队伍时可执行 `/ship 3 copper 100`，从本图核心向菜单第 3 张图的默认队伍核心运送 100 铜。库存不足或目标容量不足时不会完成运输。正常关房会等待运输处理完毕，各图独立存盘，异常断电时无法保证跨文件原子性。
 - 战役地图合并已解锁科技和历史占领标记，写入 `data/campaign.txt`。每次开房都会读取房主的占领记录。首次从源文件载入战役图时会导入房主当时的科技，全部从房间进度恢复时不会重新导入单人科技。房间进度不会写回单人存档。
-- 房主在战役图中输入 `/research conveyor` 可研究传送带，参数使用内容内部名。服务器检查当前星球、前置条件和核心库存，成功时一次扣清费用并同步解锁。各图库存和波次独立，未完成的研究投入不合并，未加载的区块不模拟。
+- 安装新版 CrystalEngine 的玩家可在行星界面选中房间已加载的区块，点击「前往地图」独立切换。「全部地图」可选择普通地图或同一区块的不同存档。原版客户端请使用 `/world`。
+- 战役图中，只有房主能在科技树中点击研究，移动端点选节点后再点「研究」。加入者（包括管理员）只能查看进度。房主也可输入 `/research conveyor` 研究传送带，参数使用内容内部名。服务器检查当前星球、前置条件和核心库存，成功时一次扣清费用并同步解锁。各图库存和波次独立，未完成的研究投入不合并，未加载的区块不模拟。
 - 默认所有地图全速运行。可在房间目录新建 UTF-8 的 idle.properties，写入 `*=slow` 让无人地图每秒约更新十次，另起一行写 `basin=sleep` 暂停指定无人地图，或 `basin=active` 保持全速。地图仍驻留内存。
 - 服务端模组在模拟线程调用 `crystalengine.RoomTravel.destinations()` 获取 ID 列表，用 `RoomTravel.move(player, id)` 请求切换。返回 true 代表已提交，目标地图仍会检查登录条件。
 
@@ -56,6 +57,7 @@ java -cp "D:\CrystalEngine\work\server\build\libs\server-release.jar" crystaleng
 ./work/gradlew.bat -p work :server:dist :desktop:dist :android:assembleDebug
 ./tests/room.ps1
 ./tests/desktop-room.ps1
+./tests/desktop-room.ps1 -Campaign
 ~~~
 
 使用 PowerShell 7 和 JDK 21 执行 `./tests/claj-room.ps1 -ClajSource D:\src\claj`，参数指向 CLaJ 2.4.5 源码目录（已测提交 `c5bc107`）。脚本编译并启动本地中继和房间，默认端口分别为 17794 和 17795，结束时清理测试进程和临时目录。

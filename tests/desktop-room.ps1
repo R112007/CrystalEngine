@@ -1,4 +1,4 @@
-param([int]$Port = 17992, [string]$GuestJar)
+param([int]$Port = 17992, [string]$GuestJar, [switch]$Campaign)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $jar = Join-Path $root 'work/desktop/build/libs/Mindustry.jar'
@@ -10,6 +10,14 @@ $clients = @()
 Push-Location $folder
 try {
     foreach ($map in 'caldera','canyon') { Copy-Item "$root/work/core/assets/maps/default/$map.msav" . }
+    if ($Campaign) {
+        Copy-Item caldera.msav basin.msav
+        $server = Join-Path $root 'work/server/build/libs/server-release.jar'
+        javac -cp $server -d . "$root/tests/CampaignFixture.java"
+        if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
+        java -cp ".;$server" CampaignFixture create
+        if ($LASTEXITCODE) { throw 'Campaign creation failed' }
+    }
     javac -cp $jar -d . "$root/tests/DesktopRoomTest.java"
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     foreach ($role in 'host','guest') {
@@ -28,7 +36,8 @@ try {
         if (!$client.process.WaitForExit(90000)) { throw "Timeout $($client.role)" }
         if ($client.process.ExitCode) { throw "Failed $($client.role)" }
     }
-    foreach ($marker in 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved'){
+    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
+    foreach ($marker in $markers){
         Write-Output "$marker $(Get-Content sync/$marker)"
     }
 } finally {

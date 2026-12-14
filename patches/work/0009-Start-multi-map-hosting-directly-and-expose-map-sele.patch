@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: R112007 <1828746771@qq.com>
 Date: Mon, 14 Dec 2026 21:31:47 +0800
-Subject: [PATCH 9/9] Start multi-map hosting directly and expose map selection
- in the pause menu
+Subject: [PATCH 09/10] Start multi-map hosting directly and expose map
+ selection in the pause menu
 
 ---
  core/src/mindustry/core/NetClient.java          |  4 ++++

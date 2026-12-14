@@ -3,6 +3,7 @@ import arc.files.Fi;
 import arc.scene.ui.TextButton;
 import arc.util.*;
 import mindustry.desktop.DesktopLauncher;
+import mindustry.content.*;
 import mindustry.game.EventType.*;
 import mindustry.game.Gamemode;
 import static mindustry.Vars.*;
@@ -14,6 +15,7 @@ public class DesktopRoomTest{
     static double tick;
     static boolean owner;
     static int port;
+    static boolean campaign = new Fi("campaign7.msav").exists();
     static Fi sync = new Fi("sync");
 
     static void mark(String name){
@@ -34,7 +36,11 @@ public class DesktopRoomTest{
             logic.play();
             Fi room = dataDirectory.child("rooms/custom-" + Integer.toHexString(state.map.name().hashCode()));
             room.mkdirs();
-            new Fi("caldera.msav").copyTo(room.child("入口.MSAV"));
+            if(campaign){
+                new Fi("campaign7.msav").copyTo(room.child("a.msav"));
+                new Fi("追加.msav").copyTo(room.child("b.msav"));
+                Items.copper.unlock();
+            }else new Fi("caldera.msav").copyTo(room.child("入口.MSAV"));
             new Fi("canyon.msav").copyTo(room.child("峡谷 测试.msav"));
             Core.settings.put("hostinfo", true);
             ui.host.show();
@@ -47,6 +53,58 @@ public class DesktopRoomTest{
 
     static void click(String label){
         Core.scene.getDialog().find(e -> e instanceof TextButton b && label.contentEquals(b.getText())).fireClick();
+    }
+
+    static void campaignUpdate(){
+        if(step < 2){
+            if(Core.scene.getDialog() == null || Core.scene.getDialog().find(e -> e instanceof TextButton b && "2. b".contentEquals(b.getText())) == null) return;
+            click("取消");
+            mark(owner ? "host-ready" : "guest-ready");
+            step = 2;
+        }else if(step == 2 && sync.child("guest-ready").exists() && (owner || Blocks.conveyor.unlockedHost())){
+            ui.research.show();
+            since = Time.millis();
+            step = 3;
+        }else if(step == 3 && Time.timeSinceMillis(since) > 600){
+            var block = owner ? Blocks.conveyor : Blocks.junction;
+            var button = ui.research.find(e -> e.userObject == block.techNode);
+            if(button == null || !button.visible) throw new AssertionError("Missing node " + block);
+            if(netClient.roomOwner != owner) throw new AssertionError("Wrong research permission");
+            if(owner){
+                button.fireClick();
+            }else{
+                if(!((arc.scene.ui.Button)button).isDisabled()) throw new AssertionError("Guest can research");
+                mindustry.gen.Call.serverPacketReliable("crystal-research", "junction");
+            }
+            since = Time.millis();
+            step = 4;
+        }else if(step == 4 && Blocks.conveyor.unlockedHost() && Time.timeSinceMillis(since) > 1200){
+            if(Blocks.junction.unlockedHost() || state.rules.defaultTeam.core().items.get(Items.copper) != 316)
+                throw new AssertionError("Unexpected research or charge");
+            ui.research.hide();
+            if(!owner){
+                ui.planet.show();
+                ui.planet.selectSector(SectorPresets.frozenForest.sector);
+            }
+            since = Time.millis();
+            step = 8;
+        }else if(!owner && step == 8 && Time.timeSinceMillis(since) > 900){
+            mark("planet");
+            click("前往地图");
+            step = 9;
+        }else if(!owner && step == 9 && state.getSector() == SectorPresets.frozenForest.sector){
+            if(!Blocks.conveyor.unlockedHost() || Blocks.junction.unlockedHost()) throw new AssertionError("Lost research after transfer");
+            mark("guest-moved");
+            step = 5;
+        }else if(owner && step == 8 && sync.child("guest-moved").exists()){
+            if(Blocks.junction.unlockedHost() || state.rules.defaultTeam.core().items.get(Items.copper) != 316)
+                throw new AssertionError("Guest research accepted");
+            if(state.getSector() != SectorPresets.groundZero.sector) throw new AssertionError("Host moved");
+            mark("host-stayed");
+            step = 5;
+        }else if(step >= 3 && Time.timeSinceMillis(since) > 15000){
+            throw new AssertionError("Campaign timeout " + step);
+        }
     }
 
     static void update(){
@@ -63,6 +121,10 @@ public class DesktopRoomTest{
         }
         if(!net.client() || !state.isGame() || netClient.isConnecting() || !player.isAdded()) return;
         if(player.admin != owner) throw new AssertionError("Wrong admin status");
+        if(campaign){
+            campaignUpdate();
+            return;
+        }
         String map = state.map.name();
         if(step < 2 && map.equals("Ancient Caldera")){
             if(Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) == null) return;
