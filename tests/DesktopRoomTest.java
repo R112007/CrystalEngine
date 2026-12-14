@@ -34,12 +34,24 @@ public class DesktopRoomTest{
             world.loadMap(map);
             state.rules = map.applyRules(Gamemode.survival);
             logic.play();
-            Fi room = dataDirectory.child("rooms/custom-" + Integer.toHexString(state.map.name().hashCode()));
+            String key = "custom-" + Integer.toHexString(state.map.name().hashCode());
+            if(campaign){
+                logic.reset();
+                world.loadSector(SectorPresets.groundZero.sector);
+                logic.play();
+                state.wave = 3;
+                control.saves.saveSector(state.getSector());
+                key = control.saves.getCurrent().file.nameWithoutExtension();
+            }
+            Fi room = dataDirectory.child("rooms/" + key);
             room.mkdirs();
             if(campaign){
                 new Fi("campaign7.msav").copyTo(room.child("a.msav"));
+                new Fi("campaign7.msav").copyTo(room.child("data/a/world.msav"));
                 new Fi("追加.msav").copyTo(room.child("b.msav"));
                 Items.copper.unlock();
+                Blocks.router.techNode.finishedRequirements[0].amount = 1;
+                Blocks.router.techNode.save();
             }else new Fi("caldera.msav").copyTo(room.child("入口.MSAV"));
             new Fi("canyon.msav").copyTo(room.child("峡谷 测试.msav"));
             Core.settings.put("hostinfo", true);
@@ -47,6 +59,12 @@ public class DesktopRoomTest{
             // Simulate native launchers with an unusable java.class.path.
             System.setProperty("java.class.path", "missing.jar");
             click("多地图联机");
+            if(campaign){
+                click("使用房间");
+                var backup = room.child("backups").list()[0].child("a");
+                if(mindustry.io.SaveIO.getMeta(backup.child("single.msav")).wave != 3 ||
+                   mindustry.io.SaveIO.getMeta(backup.child("room.msav")).wave != 7) throw new AssertionError("Lost old saves");
+            }
         }
         Events.run(Trigger.update, DesktopRoomTest::update);
     }
@@ -139,10 +157,64 @@ public class DesktopRoomTest{
             step = 6;
             netClient.disconnectQuietly();
             if(!owner) sync.child("guest-done").writeString("done");
-            Time.runTask(60f, () -> Core.app.exit());
+            if(!campaign) Time.runTask(60f, () -> Core.app.exit());
+            since = Time.millis();
+            return;
+        }
+        if(campaign && step == 6){
+            if(Time.timeSinceMillis(since) > 15000) throw new AssertionError("Save sync timeout");
+            if(net.active()) return;
+            var first = SectorPresets.groundZero.sector;
+            var second = SectorPresets.frozenForest.sector;
+            if(owner){
+                if(first.save == null || second.save == null || !Blocks.junction.unlocked()) return;
+                if(!Blocks.conveyor.unlocked() || Blocks.router.techNode.finishedRequirements[0].amount != 1)
+                    throw new AssertionError("Missing technology progress");
+                step = 7;
+                logic.reset();
+                first.save.load();
+                if(state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != 0)
+                    throw new AssertionError("Wrong first solo inventory or wave");
+                logic.reset();
+                second.save.load();
+                if(state.wave != 4 || state.rules.defaultTeam.core().items.get(Items.copper) != 502 - Blocks.junction.techNode.requirements[0].amount)
+                    throw new AssertionError("Wrong second solo inventory or wave");
+                mark("solo-restored");
+                logic.reset();
+                first.save.load();
+                state.set(mindustry.core.GameState.State.playing);
+                state.wave = 9;
+                state.rules.defaultTeam.core().items.set(Items.copper, 123);
+                Blocks.router.techNode.finishedRequirements[0].amount = 3;
+                SectorPresets.frozenForest.sector.info.wasCaptured = true;
+                ui.host.show();
+                click("多地图联机");
+                step = 20;
+                since = Time.millis();
+                return;
+            }else{
+                if(first.save != null || second.save != null || Blocks.junction.unlocked() || Blocks.conveyor.unlocked())
+                    throw new AssertionError("Guest progress changed");
+                mark("guest-isolated");
+                step = 7;
+            }
+            Core.app.exit();
             return;
         }
         if(!net.client() || !state.isGame() || netClient.isConnecting() || !player.isAdded()) return;
+        if(campaign && step >= 20){
+            if(step == 20 && netClient.roomOwner && netClient.roomPaid.get("serpulo/router/copper", 0) == 3 &&
+                netClient.roomCaptured.contains("serpulo/" + SectorPresets.frozenForest.sector.id)){
+                if(state.wave != 9 || state.rules.defaultTeam.core().items.get(Items.copper) != 123 ||
+                    !Blocks.junction.unlockedHost()) throw new AssertionError("Room ignored solo changes");
+                mark("room-resumed");
+                step = 21;
+                netClient.disconnectQuietly();
+                Time.runTask(180f, Core.app::exit);
+            }
+            if(Time.timeSinceMillis(since) > 15000) throw new AssertionError("Reopen timeout");
+            return;
+        }
         if(player.admin != owner) throw new AssertionError("Wrong admin status");
         if(campaign){
             campaignUpdate();

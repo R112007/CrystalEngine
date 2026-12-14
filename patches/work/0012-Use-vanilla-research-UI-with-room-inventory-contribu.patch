@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 22:53:12 +0800
+Subject: [PATCH 12/12] Use vanilla research UI with room inventory,
+ contributions and objectives
+
+---
+ core/src/mindustry/core/NetClient.java        | 11 +++
+ .../mindustry/ui/dialogs/ResearchDialog.java  | 75 ++++++++++++-------
+ 2 files changed, 60 insertions(+), 26 deletions(-)
+
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index 44ad5beb55bbc42b0cd69c5c374de06b371c6d70..4bad09d9f87d9cc104fca2975d1d2bbe8b222fd1 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -80,7 +80,14 @@ public class NetClient implements ApplicationListener{
+     /** Room contributions are separate from the local campaign settings. */
+     public final ObjectIntMap<String> roomPaid = new ObjectIntMap<>();
+ 
++    public final ObjectSet<String> roomCaptured = new ObjectSet<>();
++
+     public NetClient(){
++        addPacketHandler("crystal-captured", value -> {
++            if(!multiWorld) return;
++            roomCaptured.addAll(value.split("\n"));
++            ui.research.refreshRoomResearch();
++        });
+         addPacketHandler("crystal-paid", value -> {
+             int split = value.lastIndexOf('\t');
+             if(!multiWorld || split <= 0) return;
+@@ -88,11 +95,13 @@ public class NetClient implements ApplicationListener{
+             int amount = Strings.parseInt(value.substring(split + 1), 0);
+             if(amount > 0) roomPaid.put(key, amount);
+             else roomPaid.remove(key);
++            ui.research.refreshRoomResearch();
+         });
+         addPacketHandler("crystal-room", value -> {
+             multiWorld = true;
+             roomSectors.clear();
+             roomPaid.clear();
++            roomCaptured.clear();
+             roomOwner = value.startsWith("2-owner\n");
+             if(!roomOwner && !value.startsWith("2\n")) return;
+             String[] locations = value.substring(value.indexOf('\n') + 1).split("\n", -1);
+@@ -112,6 +121,7 @@ public class NetClient implements ApplicationListener{
+             multiWorld = roomOwner = false;
+             roomSectors.clear();
+             roomPaid.clear();
++            roomCaptured.clear();
+             Log.info("Connecting to server: @", packet.addressTCP);
+ 
+             player.admin = false;
+@@ -523,6 +533,7 @@ public class NetClient implements ApplicationListener{
+         // Wait for the destination's join packet before enabling research again.
+         netClient.roomOwner = false;
+         netClient.roomPaid.clear();
++        netClient.roomCaptured.clear();
+         logic.reset();
+         netClient.connecting = true;
+ 
+diff --git a/core/src/mindustry/ui/dialogs/ResearchDialog.java b/core/src/mindustry/ui/dialogs/ResearchDialog.java
+index 8d0886017a1f8039f188b2102c5346e0e3e67926..650498107a2e44e2ce5ea97449c2640912ee9e78 100644
+--- a/core/src/mindustry/ui/dialogs/ResearchDialog.java
++++ b/core/src/mindustry/ui/dialogs/ResearchDialog.java
+@@ -109,7 +109,15 @@ public class ResearchDialog extends BaseDialog{
+ 
+         margin(0f).marginBottom(8);
+         cont.stack(titleTable, view = new View(), itemDisplay = new ItemsDisplay()).grow();
+-        itemDisplay.visible(() -> !net.client());
++        itemDisplay.visible(() -> !net.client() || roomTree());
++        update(() -> {
++            if(isShown() && roomTree() && items != null && Core.graphics.getFrameId() % 15 == 0){
++                var core = player.core();
++                if(content.items().contains(item -> items.get(item) != (core == null ? 0 : core.items.get(item)))){
++                    rebuildItems();
++                }
++            }
++        });
+ 
+         titleTable.toFront();
+ 
+@@ -229,7 +237,9 @@ public class ResearchDialog extends BaseDialog{
+                 }
+ 
+                 //add global counts of each sector
+-                for(Planet planet : rootPlanets){
++                if(roomTree()){
++                    if(player.core() != null) add(player.core().items);
++                }else for(Planet planet : rootPlanets){
+                     for(Sector sector : planet.sectors){
+                         if(sector.hasBase() && !sector.isFrozen()){
+                             ItemSeq cached = sector.items();
+@@ -397,21 +407,45 @@ public class ResearchDialog extends BaseDialog{
+             checkNodes(l);
+         }
+ 
+-        itemDisplay.rebuild(items);
++        if(node == root) itemDisplay.rebuild(items);
+     }
+ 
+     boolean roomTree(){
+         return net.client() && !netClient.roomSectors.isEmpty() && state.isCampaign() &&
+-            root.node == state.getSector().planet.techTree;
++            root != null && root.node == state.getSector().planet.techTree;
+     }
+ 
+     boolean roomResearch(){
+         return roomTree() && netClient.roomOwner && player.team() == state.rules.defaultTeam;
+     }
+ 
++    public void refreshRoomResearch(){
++        if(isShown() && roomTree()){
++            checkNodes(root);
++            rebuildItems();
++            view.rebuild();
++        }
++    }
++
++    boolean objectiveMet(Objective objective){
++        if(roomTree()){
++            if(objective instanceof SectorComplete o) return captured(o.preset.sector);
++            if(objective instanceof OnSector o) return o.preset.sector == state.getSector() || captured(o.preset.sector);
++            if(objective instanceof OnPlanet o) return o.planet == state.getSector().planet || o.planet.sectors.contains(this::captured);
++        }
++        return objective.complete();
++    }
++
++    boolean captured(Sector sector){
++        return netClient.roomCaptured.contains(sector.planet.name + "/" + sector.id);
++    }
++
++    int paid(TechNode node, ItemStack stack){
++        return roomTree() ? netClient.roomPaid.get(state.getSector().planet.name + "/" + node.content.name + "/" + stack.item.name, 0) : stack.amount;
++    }
++
+     boolean selectable(TechNode node){
+-        //there's a desync here as far as sectors go, since the client doesn't know about that, but I'm not too concerned
+-        return node.content.unlockedHost() || !node.objectives.contains(i -> !i.complete());
++        return node.content.unlockedHost() || !node.objectives.contains(i -> !objectiveMet(i));
+     }
+ 
+     boolean locked(TechNode node){
+@@ -558,7 +592,7 @@ public class ResearchDialog extends BaseDialog{
+ 
+         boolean canSpend(TechNode node){
+             // Sector objectives and inventory are authoritative on the room server.
+-            if(net.client()) return roomResearch() && locked(node) && node.parent != null && !locked(node.parent);
++            if(net.client()) return roomResearch() && selectable(node) && locked(node) && node.parent != null && !locked(node.parent);
+             if(!selectable(node)) return false;
+ 
+             if(node.requirements.length == 0) return true;
+@@ -683,22 +717,11 @@ public class ResearchDialog extends BaseDialog{
+                 b.add().grow();
+                 b.table(desc -> {
+                     desc.left().defaults().left();
+-                    desc.add(selectable || roomTree() ? node.content.localizedName : "[accent]???");
++                    desc.add(selectable ? node.content.localizedName : "[accent]???");
+                     desc.row();
+                     if(locked(node) || (debugShowRequirements && !net.client())){
+ 
+-                        if(roomTree()){
+-                            String prefix = state.getSector().planet.name + "/" + node.content.name + "/";
+-                            for(ItemStack cost : node.requirements){
+-                                desc.table(row -> {
+-                                    row.image(cost.item.uiIcon).size(24f).padRight(4f);
+-                                    row.label(() -> cost.item.localizedName + " 已投入 " +
+-                                        netClient.roomPaid.get(prefix + cost.item.name, 0) + " / " + cost.amount +
+-                                        "  核心库存 " + (player.core() == null ? 0 : player.core().items.get(cost.item)));
+-                                }).left().row();
+-                            }
+-                            desc.add(roomResearch() ? "点击投入当前地图的可用材料" : "仅房主可研究").color(Color.lightGray);
+-                        }else if(net.client()){
++                        if(net.client() && !roomTree()){
+                             desc.add("@locked").color(Pal.remove);
+                         }else{
+                             desc.table(t -> {
+@@ -706,13 +729,13 @@ public class ResearchDialog extends BaseDialog{
+                                 if(selectable){
+ 
+                                     //check if there is any progress, add research progress text
+-                                    if(Structs.contains(node.finishedRequirements, s -> s.amount > 0)){
++                                    if(Structs.contains(node.finishedRequirements, s -> paid(node, s) > 0)){
+                                         float sum = 0f, used = 0f;
+                                         boolean shiny = false;
+ 
+                                         for(int i = 0; i < node.requirements.length; i++){
+                                             sum += node.requirements[i].item.cost * node.requirements[i].amount;
+-                                            used += node.finishedRequirements[i].item.cost * node.finishedRequirements[i].amount;
++                                            used += node.finishedRequirements[i].item.cost * paid(node, node.finishedRequirements[i]);
+                                             if(shine != null) shiny |= shine[i];
+                                         }
+ 
+@@ -730,14 +753,14 @@ public class ResearchDialog extends BaseDialog{
+ 
+                                     for(int i = 0; i < node.requirements.length; i++){
+                                         ItemStack req = node.requirements[i];
+-                                        ItemStack completed = node.finishedRequirements[i];
++                                        int completed = paid(node, node.finishedRequirements[i]);
+ 
+                                         //skip finished stacks
+-                                        if(req.amount <= completed.amount && !debugShowRequirements) continue;
++                                        if(req.amount <= completed && !debugShowRequirements) continue;
+                                         boolean shiny = shine != null && shine[i];
+ 
+                                         t.table(list -> {
+-                                            int reqAmount = debugShowRequirements ? req.amount : req.amount - completed.amount;
++                                            int reqAmount = debugShowRequirements ? req.amount : req.amount - completed;
+ 
+                                             list.left();
+                                             list.image(req.item.uiIcon).size(8 * 3).padRight(3);
+@@ -763,7 +786,7 @@ public class ResearchDialog extends BaseDialog{
+                                         r.add("@complete").colspan(2).left();
+                                         r.row();
+                                         for(Objective o : node.objectives){
+-                                            if(o.complete()) continue;
++                                            if(objectiveMet(o)) continue;
+ 
+                                             r.add("> " + o.display()).color(Color.lightGray).left();
+                                             r.image(o.complete() ? Icon.ok : Icon.cancel, o.complete() ? Color.lightGray : Color.scarlet).padLeft(3);

@@ -129,7 +129,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         bases.load();
         // Logic restores sector inventory from settings, which are empty on first import.
         Events.on(SaveLoadEvent.class, event -> {
-            if(!event.isMap && state.isCampaign()) state.getSector().info.prepare(state.getSector());
+            if(!event.isMap && state.isCampaign() && !directory.child("sector.json").exists()){
+                state.getSector().info.prepare(state.getSector());
+            }
         });
         logic = new Logic();
         netServer = new NetServer(){
@@ -271,6 +273,11 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             for(String name : ids) locations.append('\n').append(worlds.get(name).sectorKey());
             Call.clientPacketReliable(peer, "crystal-room", locations.toString());
             if(state.isCampaign() && progress != null){
+                StringJoiner captures = new StringJoiner("\n");
+                for(var planet : content.planets()) for(var sector : planet.sectors){
+                    if(sector.info.wasCaptured || sector.isCaptured()) captures.add(planet.name + "/" + sector.id);
+                }
+                Call.clientPacketReliable(peer, "crystal-captured", captures.toString());
                 progress.sendPaid((key, amount) -> Call.clientPacketReliable(peer, "crystal-paid", key + "\t" + amount));
             }
             if(!peer.transfer) showMaps.get(peer);
@@ -291,6 +298,10 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                     }
                 }
             }
+            Fi info = directory.child("sector.json");
+            if(meta.rules.sector != null && info.exists()){
+                meta.rules.sector.info = JsonIO.read(mindustry.game.SectorInfo.class, info.readString());
+            }
             if(meta.isMap()){
                 var map = MapIO.createMap(file, true);
                 logic.reset();
@@ -306,7 +317,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             if(state.isCampaign()) sectorKey = state.getSector().planet.name + "/" + state.getSector().id;
             net.host(port);
             if(progress != null && state.isCampaign()){
-                if(file == source && unlocks.exists()){
+                if((file == source || source.sibling("host-progress.txt").exists()) && unlocks.exists()){
                     for(String line : unlocks.readString().split("\\R")){
                         if(line.contains("\t")) progress.add("unlock\t" + line);
                     }
@@ -411,6 +422,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             var target = content.planet(planet);
             if(target == null || !state.isCampaign() || sector < 0 || sector >= target.sectors.size) return;
             var captured = target.sectors.get(sector);
+            for(Peer peer : peers.values()){
+                if(peer.hasConnected) Call.clientPacketReliable(peer, "crystal-captured", planet + "/" + sector);
+            }
             if(captured.info.wasCaptured) return;
             captured.info.wasCaptured = true;
             captured.saveInfo();
@@ -467,6 +481,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
 
     private void persist(){
         SaveIO.save(save);
+        if(state.isCampaign() && source.sibling("host-progress.txt").exists()){
+            directory.child("sector.json").writeString(JsonIO.write(state.getSector().info));
+        }
         netServer.admins.forceSave();
         Core.settings.forceSave();
         System.out.println("Saved " + id + " tick=" + state.tick);

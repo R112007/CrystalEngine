@@ -36,7 +36,7 @@ try {
         if (!$client.process.WaitForExit(90000)) { throw "Timeout $($client.role)" }
         if ($client.process.ExitCode) { throw "Failed $($client.role)" }
     }
-    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed','partial','completed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
+    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed','partial','completed','solo-restored','guest-isolated','room-resumed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
     foreach ($marker in $markers){
         Write-Output "$marker $(Get-Content sync/$marker)"
     }

@@ -33,6 +33,10 @@ public final class RoomHost{
     private static Fi root(){
         var slot = control.saves.getCurrent();
         String key = slot == null ? "custom-" + Integer.toHexString(state.map.name().hashCode()) : slot.file.nameWithoutExtension();
+        if(slot != null){
+            String alias = Core.settings.getString("crystal-room-root-" + slot.file.name(), "");
+            if(alias.matches("custom-[0-9a-f]+")) key = alias;
+        }
         Fi root = dataDirectory.child("rooms").child(key);
         root.mkdirs();
         return root;
@@ -67,7 +71,7 @@ public final class RoomHost{
         dialog.addCloseButton();
         Table body = mobile == null ? dialog.cont : new Table();
         if(mobile != null) dialog.cont.pane(body).grow();
-        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。保存后点击「多地图联机」开房。原存档保持不变。").wrap().width(530f).row();
+        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。保存后点击「多地图联机」开房。关房后进度写回房主关联的单人存档。").wrap().width(530f).row();
         Table list = new Table();
         Set<String> reserved = OS.isWindows ? new TreeSet<>(String.CASE_INSENSITIVE_ORDER) : new TreeSet<>();
         reserved.addAll(catalog.files.keySet());
@@ -139,7 +143,7 @@ public final class RoomHost{
 
     private static void open(HostDialog host, Fi root, RoomCatalog catalog, Map<String, Fi> imports, BaseDialog dialog, String relay){
         if(player.name.trim().isEmpty()){ ui.showInfo("@noname"); return; }
-        if(hosting || (child != null && child.isAlive())){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
+        if(hosting || child != null){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
         if(catalog.entry == null){ ui.showInfo("请至少选择一个存档。"); return; }
         try{
             StringBuilder paths = new StringBuilder();
@@ -152,6 +156,7 @@ public final class RoomHost{
                 if(dest.exists()) throw new IOException("文件已存在 " + dest.name());
                 if(item.getValue() == null) SaveIO.save(dest);
                 else item.getValue().copyTo(dest);
+                RoomSaves.remember(root, item.getKey(), item.getValue());
             }
             root.child("selection.txt").writeString(catalog.entry + "\n" + String.join("\n", catalog.disabled));
             if(dialog != null){
@@ -159,29 +164,46 @@ public final class RoomHost{
                 dialog.hide();
                 return;
             }
-            StringBuilder unlocked = new StringBuilder();
-            for(ContentType type : ContentType.all){
-                for(Content item : content.getBy(type)){
-                    if(item instanceof UnlockableContent u && u.unlocked() && !u.alwaysUnlocked)
-                        unlocked.append(type.name()).append('\t').append(u.name).append('\n');
-                }
-            }
-            root.child("unlocked.txt").writeString(unlocked.toString());
-            StringBuilder captured = new StringBuilder();
-            for(var planet : content.planets()){
-                for(var sector : planet.sectors){
-                    if(sector.info.wasCaptured || sector.isCaptured())
-                        captured.append("capture\t").append(planet.name).append('\t').append(sector.id).append('\n');
-                }
-            }
-            root.child("captured.txt").writeString(captured.toString());
             root.child("content-mods.txt").writeString(paths.toString());
-            launch(root, Core.settings.getInt("port", port), relay);
-            host.hide();
+            var saves = new RoomSaves(root);
+            saves.prepare(() -> {
+                try{ startPrepared(host, root, relay, saves); }
+                catch(Exception e){ ui.showException(e); }
+            });
         }catch(Exception e){ ui.showException(e); }
     }
 
-    private static void launch(Fi root, int listenPort, String relay) throws Exception{
+    private static void startPrepared(HostDialog host, Fi root, String relay, RoomSaves saves) throws Exception{
+        StringBuilder unlocked = new StringBuilder();
+        for(ContentType type : ContentType.all){
+            for(Content item : content.getBy(type)){
+                if(item instanceof UnlockableContent u && u.unlocked() && !u.alwaysUnlocked)
+                    unlocked.append(type.name()).append('\t').append(u.name).append('\n');
+            }
+        }
+        root.child("unlocked.txt").writeString(unlocked.toString());
+        StringBuilder captured = new StringBuilder();
+        for(var planet : content.planets()){
+            for(var sector : planet.sectors){
+                if(sector.info.wasCaptured || sector.isCaptured())
+                    captured.append("capture\t").append(planet.name).append('\t').append(sector.id).append('\n');
+            }
+        }
+        root.child("captured.txt").writeString(captured.toString());
+        StringBuilder paid = new StringBuilder();
+        for(var planet : content.planets()) for(var node : mindustry.content.TechTree.all){
+            if(node.rootNode == null || node.rootNode != planet.techTree || node.content.unlocked()) continue;
+            for(var stack : node.finishedRequirements){
+                if(stack.amount > 0) paid.append("paid\t").append(planet.name).append('/').append(node.content.name)
+                    .append('/').append(stack.item.name).append('\t').append(stack.amount).append('\n');
+            }
+        }
+        root.child("host-progress.txt").writeString(paid.toString());
+        launch(root, Core.settings.getInt("port", port), relay, saves);
+        host.hide();
+    }
+
+    private static void launch(Fi root, int listenPort, String relay, RoomSaves saves) throws Exception{
         if(mobile != null){
             String key = UUID.randomUUID().toString();
             mobile.start(root, listenPort, key, () -> {
@@ -189,10 +211,12 @@ public final class RoomHost{
                 endpoint = "127.0.0.1:" + listenPort;
                 ticket = key;
                 ui.loadfrag.hide();
+                control.saves.resetSave();
                 ui.join.connect("127.0.0.1", listenPort);
             }, error -> {
                 hosting = false;
                 ticket = null;
+                if(error == null) saves.finish();
                 if(error != null){
                     ui.loadfrag.hide();
                     ui.showInfo(error);
@@ -268,15 +292,24 @@ public final class RoomHost{
                             endpoint = "127.0.0.1:" + listenPort;
                             ticket = secret;
                             ui.loadfrag.hide();
+                            control.saves.resetSave();
                             ui.join.connect("127.0.0.1", listenPort);
                         });
                     }
                 }
                 if(process.waitFor() != 0 || !started) throw new IOException("See " + root.child("room.log").absolutePath());
+                Core.app.post(() -> {
+                    if(child == process){
+                        child = null;
+                        ticket = null;
+                        saves.finish();
+                    }
+                });
             }catch(Exception e){
                 if(process.isAlive()) process.destroy();
                 Core.app.post(() -> {
                     if(child == process){
+                        child = null;
                         ticket = null;
                         ui.loadfrag.hide();
                         ui.showException(e);

@@ -56,6 +56,14 @@ public interface WorldNode{
             }
             Path captures = root.resolve("captured.txt");
             if(Files.exists(captures)) dirty = keys.addAll(Files.readAllLines(captures));
+            Path host = root.resolve("host-progress.txt");
+            if(Files.exists(host)) for(String line : Files.readAllLines(host)){
+                String[] fields = line.split("\t", 3);
+                if(fields.length != 3 || !fields[0].equals("paid")) continue;
+                try{
+                    setPaid(fields[1], Math.max(paid(fields[1]), Integer.parseInt(fields[2])));
+                }catch(NumberFormatException ignored){}
+            }
         }
 
         public synchronized int paid(String key){ return paid.getOrDefault(key, 0); }
