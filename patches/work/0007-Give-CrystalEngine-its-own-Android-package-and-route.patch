@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 20:40:47 +0800
+Subject: [PATCH 7/7] Give CrystalEngine its own Android package and route data
+ imports through validation
+
+---
+ android/build.gradle                                  | 6 +++---
+ android/res/values/strings.xml                        | 2 +-
+ core/src/mindustry/ui/dialogs/SettingsMenuDialog.java | 4 +++-
+ 3 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/android/build.gradle b/android/build.gradle
+index a3bbaf1b099c45459216d0f29c788bdcd8036f3d..857d863dfbc32158a950b66684513b2f65c1d1c3 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -28,7 +28,7 @@ task deploy(type: Copy){
+ }
+ 
+ android{
+-    namespace = "io.anuke.mindustry"
++    namespace = "io.anuke.crystalengine"
+     buildToolsVersion = '36.0.0'
+     compileSdk = 36
+     sourceSets{
+@@ -59,7 +59,7 @@ android{
+         Integer vcode = props['androidBuildCode']?.toInteger() ?: 1
+         def versionNameResult = "$versionNumber-$versionType-${getBuildVersion().replace(" ", "-")}"
+ 
+-        applicationId "io.anuke.mindustry"
++        applicationId "io.anuke.crystalengine"
+         minSdkVersion 21
+         targetSdkVersion 36
+ 
+@@ -155,7 +155,7 @@ task copyAndroidNatives(){
+ }
+ 
+ task run(type: Exec){
+-    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.anuke.mindustry/mindustry.android.AndroidLauncher'
++    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.anuke.crystalengine/mindustry.android.AndroidLauncher'
+ }
+ 
+ if(!project.ext.hasSprites()){
+diff --git a/android/res/values/strings.xml b/android/res/values/strings.xml
+index d42ffe6d4a318ce558f1010eae46140f88ed5c99..437922976188d07e829daeca3b631e384d783d89 100644
+--- a/android/res/values/strings.xml
++++ b/android/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">Mindustry</string>
++    <string name="app_name">CrystalEngine</string>
+ </resources>
+diff --git a/core/src/mindustry/ui/dialogs/SettingsMenuDialog.java b/core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+index cd1c72229dfee74a283e97a27c8f4b2aedaffe6d..3127a61c028ab286ac8ca71e947ff2d117f67c47 100644
+--- a/core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
++++ b/core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+@@ -256,7 +256,9 @@ public class SettingsMenuDialog extends BaseDialog{
+ 
+             t.row();
+ 
+-            t.button("@data.import", Icon.download, style, () -> ui.showConfirm("@confirm", "@data.import.confirm", () -> FileChooser.open("zip").submit(file -> {
++            if(android){
++                t.button("导入数据（含原版）", Icon.download, style, crystalengine.VanillaImport::show).marginLeft(4);
++            }else t.button("@data.import", Icon.download, style, () -> ui.showConfirm("@confirm", "@data.import.confirm", () -> FileChooser.open("zip").submit(file -> {
+                 try{
+                     importData(file);
+                     mapPreviewDirectory.deleteDirectory();
