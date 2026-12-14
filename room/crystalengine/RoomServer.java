@@ -1,0 +1,207 @@
+package crystalengine;
+
+import arc.net.*;
+import arc.util.Ratekeeper;
+import mindustry.net.ArcNetProvider.PacketSerializer;
+import crystalengine.WorldNode.*;
+import java.io.*;
+import java.net.*;
+import java.nio.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static mindustry.Vars.*;
+
+/** One public ArcNet endpoint. Only the selector thread changes routing. */
+public final class RoomServer implements NetListener{
+    private final Map<String, WorldNode> worlds = new TreeMap<>();
+    private final Server server = new Server(256 * 1024, 16384, new PacketSerializer(){
+        public Object read(ByteBuffer buffer){
+            if(!buffer.hasRemaining() || buffer.get(buffer.position()) == -2) return super.read(buffer);
+            // Defer deserialization until the correct world's entity registry is available.
+            byte[] bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+            return bytes;
+        }
+    });
+    private volatile boolean running = true;
+    private final boolean managed = System.getenv("CRYSTAL_OWNER") != null;
+    private boolean ownerConnected;
+
+    public static void main(String[] args){
+        try{
+            new RoomServer().run(Path.of(args[0]).toAbsolutePath(), Integer.parseInt(args[1]));
+            System.exit(0);
+        }catch(Throwable error){
+            error.printStackTrace();
+            System.exit(1);
+        }
+    }
+
+    private WorldNode createWorld() throws Exception{
+        String[] paths = System.getProperty("java.class.path").split(File.pathSeparator);
+        URL[] urls = new URL[paths.length];
+        for(int i = 0; i < paths.length; i++) urls[i] = new File(paths[i]).toURI().toURL();
+        // Isolate Vars, Groups, Arc globals and mod statics. Share only the bridge.
+        ClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader()){
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException{
+                if(name.equals(WorldNode.class.getName()) || name.startsWith(WorldNode.class.getName() + "$")){
+                    return RoomServer.class.getClassLoader().loadClass(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        Thread thread = Thread.currentThread();
+        ClassLoader old = thread.getContextClassLoader();
+        thread.setContextClassLoader(loader);
+        try{
+            return (WorldNode)loader.loadClass("crystalengine.Simulation").getConstructor().newInstance();
+        }finally{
+            thread.setContextClassLoader(old);
+        }
+    }
+
+    private void run(Path root, int port) throws Exception{
+        Files.createDirectories(root.resolve("data"));
+        try(var channel = java.nio.channels.FileChannel.open(root.resolve("data/room.lock"),
+            StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.tryLock()){
+            if(lock == null) throw new IOException("Room already running");
+            try(var files = Files.list(root)){
+                for(Path file : files.sorted().toList()){
+                    String name = file.getFileName().toString();
+                    if(Files.isRegularFile(file) && name.matches("[a-z0-9_-]{1,32}\\.msav")){
+                        worlds.put(name.substring(0, name.length()-5), createWorld());
+                    }
+                }
+            }
+            if(!worlds.containsKey("main")) throw new IOException("Missing main.msav");
+            if(!worlds.containsKey("station")) worlds.put("station", createWorld());
+            for(var entry : worlds.entrySet()){
+                entry.getValue().start(root, entry.getKey(), String.join(", ", worlds.keySet()), port).get(120, TimeUnit.SECONDS);
+            }
+            server.setMulticast(multicastGroup, multicastPort);
+            server.setDiscoveryHandler((address, handler) -> handler.respond(ByteBuffer.wrap(worlds.get("main").discovery())));
+            server.addListener(this);
+            server.bind(port, port);
+            System.out.println("CRYSTAL_READY " + port + " " + worlds.keySet());
+            Thread input = new Thread(() -> {
+                try{
+                    var reader = new BufferedReader(new InputStreamReader(System.in));
+                    String line;
+                    while((line = reader.readLine()) != null){
+                        if(line.equals("stop")){ running = false; return; }
+                    }
+                }catch(IOException ignored){}
+                if(managed) running = false;
+            });
+            input.setDaemon(true);
+            input.start();
+            try{
+                long ownerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+                while(running){
+                    if(managed && !ownerConnected && System.nanoTime() > ownerDeadline) break;
+                    server.update(5);
+                    for(Connection c : server.getConnections()){
+                        if(c.getArbitraryData() instanceof Visit visit) visit.pump();
+                    }
+                }
+            }finally{
+                server.close();
+                CompletableFuture.allOf(worlds.values().stream().map(WorldNode::stop)
+                    .toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    public void connected(Connection c){
+        c.setArbitraryData(new Visit(c));
+    }
+
+    public void disconnected(Connection c, DcReason reason){
+        if(c.getArbitraryData() instanceof Visit visit) visit.detach();
+    }
+
+    public void received(Connection c, Object object){
+        if(object instanceof byte[] bytes && c.getArbitraryData() instanceof Visit visit) visit.accept(bytes);
+    }
+
+    private final class Visit{
+        final Connection socket;
+        final Ratekeeper rate = new Ratekeeper();
+        final String address;
+
+        byte[] hello;
+        WorldNode current = worlds.get("main"), next;
+        Link active, pending;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+
+        Visit(Connection socket){
+            this.socket = socket;
+            InetAddress remote = socket.getRemoteAddressTCP().getAddress();
+            address = remote.getHostAddress();
+            active = new Link(address, false);
+        }
+
+        void accept(byte[] bytes){
+            if(!rate.allow(3000, 300)){
+                socket.close(DcReason.closed);
+            }else if(hello == null){
+                hello = bytes;
+                current.join(active, hello, false);
+            }else if(pending == null && active.accepted){
+                current.receive(active, bytes);
+            }
+        }
+
+        void pump(){
+            if(!active.accepted && System.nanoTime() > deadline){
+                socket.close(DcReason.timeout);
+                return;
+            }
+            // World data can be queued before the login handler returns. Wait until
+            // replies can be routed, otherwise a fast local client's confirm is dropped.
+            if(!active.accepted && !active.closed) return;
+            if(active.owner && active.accepted) ownerConnected = true;
+            String target = active.destination;
+            if(target != null && pending == null && !active.closed){
+                next = worlds.get(target);
+                if(next == null || next == current){
+                    active.destination = null;
+                    current.message(active, "[scarlet]Unknown world.[] /world");
+                }else{
+                    pending = new Link(address, active.owner);
+                    deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                    next.join(pending, hello, true);
+                }
+            }
+            if(pending != null){
+                if(pending.closed || System.nanoTime() > deadline){
+                    next.leave(pending);
+                    pending = null;
+                    active.destination = null;
+                    current.message(active, "[scarlet]Transfer failed.");
+                }else if(pending.accepted && !active.closed){
+                    current.leave(active);
+                    active = pending;
+                    current = next;
+                    pending = null;
+                }
+            }
+            while(socket.isConnected() && socket.getTcpWriteBufferSize() < 128 * 1024){
+                Frame frame = active.output.poll();
+                if(frame == null) break;
+                active.queued.addAndGet(-frame.data().length);
+                ByteBuffer buffer = ByteBuffer.wrap(frame.data());
+                if(frame.reliable()) socket.sendTCP(buffer);
+                else socket.sendUDP(buffer);
+            }
+            if(active.closed && active.output.isEmpty() && socket.getTcpWriteBufferSize() == 0) socket.close(DcReason.closed);
+        }
+
+        void detach(){
+            current.leave(active);
+            if(pending != null) next.leave(pending);
+            if(active.owner) running = false;
+        }
+    }
+}

@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 18:26:25 +0800
+Subject: [PATCH 5/5] Integrate desktop and server multi-world rooms
+
+---
+ build.gradle                                  | 1 +
+ core/src/mindustry/core/NetClient.java        | 2 +-
+ core/src/mindustry/ui/dialogs/HostDialog.java | 6 ++++++
+ desktop/build.gradle                          | 2 +-
+ server/build.gradle                           | 2 +-
+ 5 files changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/build.gradle b/build.gradle
+index 6b006fdbfc47cfe16aa0927e16a5d8c9536100bf..5c21093b95ee03aaa623c4ab0fd2b51953703947 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -269,6 +269,7 @@ project(":desktop"){
+ 
+     dependencies{
+         implementation project(":core")
++        implementation arcModule("backends:backend-headless")
+         implementation arcModule("extensions:profiling")
+         implementation arcModule("extensions:discord")
+         implementation arcModule("natives:natives-filedialogs")
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index ea407404eaa3fd0276d91f039b15a2bc1044ca7c..9de8c2d1f068acbd7b61dda823b6ac9bf84e5d98 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -109,7 +109,7 @@ public class NetClient implements ApplicationListener{
+             c.mobile = mobile;
+             c.versionType = Version.type;
+             c.color = player.color.rgba();
+-            c.usid = getUsid(packet.addressTCP);
++            c.usid = crystalengine.RoomHost.login(packet.addressTCP, getUsid(packet.addressTCP));
+             c.uuid = platform.getUUID();
+ 
+             if(c.uuid == null){
+diff --git a/core/src/mindustry/ui/dialogs/HostDialog.java b/core/src/mindustry/ui/dialogs/HostDialog.java
+index 407a53c03e8430d220a6c0ff051ded74d74fdcac..9f22b62a4eb623cdee03575f878ae65e87e90372 100644
+--- a/core/src/mindustry/ui/dialogs/HostDialog.java
++++ b/core/src/mindustry/ui/dialogs/HostDialog.java
+@@ -78,6 +78,12 @@ public class HostDialog extends BaseDialog{
+             cont.add().size(65f, 70f).padLeft(6f);
+         }
+ 
++        if(Core.app.isDesktop()){
++            cont.row();
++            cont.button("多地图联机", () -> crystalengine.RoomHost.show(this))
++                .colspan(3).width(w).height(60f).padTop(8f).disabled(b -> !portField[0].isValid());
++        }
++
+         shown(() -> {
+             if(!steam){
+                 Core.app.post(() -> Core.settings.getBoolOnce("hostinfo", () -> ui.showInfo("@host.info")));
+diff --git a/desktop/build.gradle b/desktop/build.gradle
+index 42d235439faa376867690fbd0dccfa2ecf538c2a..8ff989b906aacab4d8d2bca51e0d2314638e903e 100644
+--- a/desktop/build.gradle
++++ b/desktop/build.gradle
+@@ -1,4 +1,4 @@
+-sourceSets.main.java.srcDirs = ["src/"]
++sourceSets.main.java.srcDirs = ["src/", new File(rootDir.parentFile, "room")]
+ 
+ project.ext.mainClassName = "mindustry.desktop.DesktopLauncher"
+ project.ext.assetsDir = new File("../core/assets")
+diff --git a/server/build.gradle b/server/build.gradle
+index 536d691cfebd757eae099358f5728e5d11402d02..4b972f7d6c6cdbe8c21494c950b343e23a5239d7 100644
+--- a/server/build.gradle
++++ b/server/build.gradle
+@@ -1,4 +1,4 @@
+-sourceSets.main.java.srcDirs = ["src/"]
++sourceSets.main.java.srcDirs = ["src/", new File(rootDir.parentFile, "room")]
+ 
+ project.ext.mainClassName = "mindustry.server.ServerLauncher"
+ project.ext.assetsDir = new File("../core/assets")
