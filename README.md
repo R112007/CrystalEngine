@@ -55,3 +55,9 @@ git diff --cached --submodule=short
 scripts/mirrors.gradle 由 Arc 和 work 的 settings.gradle 补丁加载，适用于 IDEA 同步和 Gradle 命令行。普通依赖优先使用阿里云公共仓库和华为云 Maven 镜像，保留上游仓库。命令行传入 -PcrystalMirrors=false 可关闭该脚本的镜像。Gradle Wrapper 发行包下载地址保持原样。
 
 org.lwjgl 组的 3.4.2-SNAPSHOT 元数据已失效，单独映射为 3.4.2 正式版。这条规则独立于镜像开关，其他版本沿用上游声明。更新时使用 scripts/updateUpstream.ps1，避免直接在子模块中 pull。若上游改动 settings.gradle 导致补丁冲突，按上文流程处理。IDEA 只关联 work 和 Arc 两个构建。
+
+## Android 与 Windows 构建
+
+IDEA 关联 work 后，Gradle 会在检测到 ANDROID_HOME 或 work/local.properties 中的 sdk.dir 时包含 :android。只设置 ANDROID_SDK_ROOT 时，请在 work/local.properties 中写入 sdk.dir=C:/路径/到/SDK，使用正斜杠。SDK 需包含 platforms/android-36、build-tools/36.0.0 和 platform-tools。配置后重新同步 work，用 :android:compileDebugJavaWithJavac 验证。local.properties 仅保存在本机。如果使用项目内的 .gradle/android-sdk，请保留该目录或在清理后重新配置 SDK。
+
+首次构建 Windows 发行包时，在 CrystalEngine 根目录运行 ./scripts/setupWindowsPackr.ps1。脚本下载并校验 Anuken/MindustryJreBuilds v4 的 packr.jar 与 Windows 运行时，存放在 .gradle/packr/v4。之后运行 work 的 :desktop:packrWindows64，输出位于 work/deploy。若已设置 JDK_DIR，优先使用该目录下的 packr.jar 和 jre-windows64。这里的 JDK_DIR 与运行 Gradle 的 JAVA_HOME 用途不同。
