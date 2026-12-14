@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 13:34:53 +0800
+Subject: [PATCH] Compile CrystalEngine sources with Mindustry core
+
+---
+ core/build.gradle | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/core/build.gradle b/core/build.gradle
+index f7f291ef1ab71577313759a7e9fdfd3c1e0833dc..b2966bda163e03e12bc0667405f2970c6a4110c7 100644
+--- a/core/build.gradle
++++ b/core/build.gradle
+@@ -1,2 +1,3 @@
+ sourceSets.main.java.srcDirs = ["src/", "$buildDir/generated/sources/annotationProcessor/java/main"]
+-sourceSets.main.kotlin.srcDirs = ["src/"]
+\ No newline at end of file
++sourceSets.main.kotlin.srcDirs = ["src/"]
++sourceSets.main.java.srcDir new File(rootDir.parentFile, "src")

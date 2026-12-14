@@ -1,0 +1,5 @@
+.codex-temp/
+.idea/
+*.iml
+.gradle/
+build/

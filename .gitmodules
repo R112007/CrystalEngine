@@ -1,0 +1,8 @@
+[submodule "work"]
+	path = work
+	url = https://github.com/Anuken/Mindustry.git
+	ignore = all
+[submodule "Arc"]
+	path = Arc
+	url = https://github.com/Anuken/Arc.git
+	ignore = all
