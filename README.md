@@ -61,3 +61,9 @@ org.lwjgl 组的 3.4.2-SNAPSHOT 元数据已失效，单独映射为 3.4.2 正�
 IDEA 关联 work 后，Gradle 会在检测到 ANDROID_HOME 或 work/local.properties 中的 sdk.dir 时包含 :android。只设置 ANDROID_SDK_ROOT 时，请在 work/local.properties 中写入 sdk.dir=C:/路径/到/SDK，使用正斜杠。SDK 需包含 platforms/android-36、build-tools/36.0.0 和 platform-tools。配置后重新同步 work，用 :android:compileDebugJavaWithJavac 验证。local.properties 仅保存在本机。如果使用项目内的 .gradle/android-sdk，请保留该目录或在清理后重新配置 SDK。
 
 首次构建 Windows 发行包时，在 CrystalEngine 根目录运行 ./scripts/setupWindowsPackr.ps1。脚本下载并校验 Anuken/MindustryJreBuilds v4 的 packr.jar 与 Windows 运行时，存放在 .gradle/packr/v4。之后运行 work 的 :desktop:packrWindows64，输出位于 work/deploy。若已设置 JDK_DIR，优先使用该目录下的 packr.jar 和 jre-windows64。这里的 JDK_DIR 与运行 Gradle 的 JAVA_HOME 用途不同。
+
+## 统一版本配置
+
+根目录的 version.properties 管理三个字段。mindustryVersion 是上游构建号，写作 160.8，不带 v。engineName 和 engineVersion 分别表示引擎名称和独立版本，修改后重新构建即可生效。客户端菜单、Android versionName 和服务端 version 命令会显示引擎信息。联机仍使用 Mindustry 的数字构建号和原有版本类型。Android versionCode 继续沿用上游逻辑。
+
+scripts/updateUpstream.ps1 在补丁重放验证通过并更新子模块后，只替换 mindustryVersion，随同补丁和子模块指针暂存。提交前可用 git diff --cached 检查。临时构建可传入 -Pbuildversion=160.8 覆盖构建号。work/core/assets/version.properties 由 Gradle 自动生成，手动修改会在下次构建时被覆盖。

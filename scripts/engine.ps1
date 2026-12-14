@@ -68,7 +68,12 @@ try {
         $heads[$n] = Invoke-RepoGit $n rev-parse HEAD
     }
     if ($Mode -eq 'update') {
-        if ($Version -notmatch '^v[0-9]+(\.[0-9]+)*$') { throw 'Expected official release tag' }
+        if ($Version -notmatch '^v[0-9]+(\.[0-9]+)?$') { throw 'Expected a release tag like v160 or v160.8' }
+        $versionFile = Join-Path $root 'version.properties'
+        $config = [IO.File]::ReadAllText($versionFile)
+        $key = [regex]'(?m)^mindustryVersion[ \t]*=[ \t]*[^\r\n]*'
+        if ($key.Matches($config).Count -ne 1) { throw 'Expected one mindustryVersion in version.properties' }
+        $updatedConfig = $key.Replace($config, "mindustryVersion=$($Version.Substring(1))")
         foreach ($n in 'work','Arc') {
             $depth = if ($n -eq "Arc") { 60 } else { 1 }
             Invoke-RepoGit $n fetch --no-tags "--depth=$depth" origin "refs/tags/$Version"
@@ -107,7 +112,10 @@ try {
         Assert-Clean $n
         if ((Invoke-RepoGit $n rev-parse HEAD) -ne $heads[$n]) { throw "$n changed during verification" }
     }
-    if ($Mode -eq 'update') { Invoke-RepoGit $root branch "backup/$id" HEAD }
+    if ($Mode -eq 'update') {
+        Assert-Clean $root
+        Invoke-RepoGit $root branch "backup/$id" HEAD
+    }
     foreach ($n in $modules) {
         if ($Mode -ne 'generate' -and $next[$n] -ne $heads[$n]) {
             Invoke-RepoGit $n branch "backup/$id" HEAD
@@ -129,6 +137,11 @@ try {
             if (Test-Path "$dir/.git") { Invoke-RepoGit $n worktree remove $dir }
         }
         Write-Host "$n base $($target[$n]) - replay verified"
+    }
+    if ($Mode -eq 'update') {
+        if ([IO.File]::ReadAllText($versionFile) -cne $config) { throw 'version.properties changed during upgrade' }
+        [IO.File]::WriteAllText($versionFile, $updatedConfig)
+        Invoke-RepoGit $root add -- version.properties
     }
     if ($Mode -ne 'apply') { Write-Host 'Review git diff --cached and commit in the root repository.' }
 } finally { Pop-Location }

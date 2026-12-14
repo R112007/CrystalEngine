@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 17:36:27 +0800
+Subject: [PATCH 4/4] Read shared build and engine versions for clients and
+ servers
+
+---
+ android/build.gradle                           |  2 +-
+ build.gradle                                   | 14 ++++++++++++--
+ core/src/mindustry/core/Version.java           |  7 ++++++-
+ server/src/mindustry/server/ServerControl.java |  1 +
+ 4 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/android/build.gradle b/android/build.gradle
+index baac8e6d85e8479eddf7e5733724ffb755cf5dfe..a0b7ec23e91be2ece7337019818200267ef9f95a 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -63,7 +63,7 @@ android{
+         minSdkVersion 21
+         targetSdkVersion 36
+ 
+-        versionName versionNameResult
++        versionName "${versionNameResult} / ${props['engineName']} ${props['engineVersion']}"
+         versionCode = vcode
+ 
+         if(project.hasProperty("release")){
+diff --git a/build.gradle b/build.gradle
+index f7a6c98abbe701cd8596940633ef6c30a8d795ca..6b006fdbfc47cfe16aa0927e16a5d8c9536100bf 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -31,6 +31,15 @@ plugins{
+     id "org.jetbrains.kotlin.kapt" version "2.3.20"
+ }
+ 
++def engineConfig = new Properties()
++file("../version.properties").withReader("UTF-8") { engineConfig.load(it) }
++["engineName", "engineVersion", "mindustryVersion"].each { key ->
++    if(!engineConfig.getProperty(key)?.trim()) throw new GradleException("Missing $key in ../version.properties")
++}
++if(!(engineConfig.mindustryVersion ==~ /[0-9]+(\.[0-9]+)?/)){
++    throw new GradleException("Expected a numeric Mindustry build such as 160.8 in ../version.properties")
++}
++
+ allprojects{
+     apply plugin: 'maven-publish'
+ 
+@@ -87,8 +96,7 @@ allprojects{
+         }
+ 
+         getBuildVersion = {
+-            if(!project.hasProperty("buildversion")) return "custom build"
+-            return project.getProperties()["buildversion"]
++            return project.findProperty("buildversion") ?: engineConfig.mindustryVersion
+         }
+ 
+         getCommitHash = {
+@@ -139,6 +147,8 @@ allprojects{
+                 props["number"] = versionNumber
+                 props["modifier"] = versionModifier
+                 props["build"] = buildid
++                props["engineName"] = engineConfig.engineName
++                props["engineVersion"] = engineConfig.engineVersion
+                 props["buildDate"] = new SimpleDateFormat("MMMM d, yyyy HH:mm a", Locale.getDefault()).format(new Date())
+                 props["commitHash"] = "unknown"
+                 if(project.hasProperty("showCommitHash")){
+diff --git a/core/src/mindustry/core/Version.java b/core/src/mindustry/core/Version.java
+index b2b59ddafcb5f022a51588caefd0b30121fcf7ac..0cd2b27da078520e0603b1f8db753d48668c8d94 100644
+--- a/core/src/mindustry/core/Version.java
++++ b/core/src/mindustry/core/Version.java
+@@ -10,6 +10,8 @@ import arc.util.io.*;
+ public class Version{
+     /** Build type. 'official' for official releases; 'custom' or 'bleeding edge' are also used. */
+     public static String type = "unknown";
++    public static String engineName = "";
++    public static String engineVersion = "";
+     /** Build modifier, e.g. 'alpha' or 'release' */
+     public static String modifier = "unknown";
+     /** Git commit hash (short) */
+@@ -36,6 +38,8 @@ public class Version{
+         PropertiesUtils.load(map, file.reader());
+ 
+         type = map.get("type");
++        engineName = map.get("engineName", "");
++        engineVersion = map.get("engineVersion", "");
+         number = Integer.parseInt(map.get("number", "4"));
+         modifier = map.get("modifier");
+         commitHash = map.get("commitHash", "unknown");
+@@ -82,6 +86,7 @@ public class Version{
+         if(build == -1){
+             return "custom build";
+         }
+-        return (type.equals("official") ? modifier : type) + " build " + build + (revision == 0 ? "" : "." + revision) + (commitHash.equals("unknown") ? "" : " (" + commitHash + ")");
++        String prefix = engineName.isEmpty() ? "" : engineName + " " + engineVersion + " / ";
++        return prefix + (type.equals("official") ? modifier : type) + " build " + build + (revision == 0 ? "" : "." + revision) + (commitHash.equals("unknown") ? "" : " (" + commitHash + ")");
+     }
+ }
+diff --git a/server/src/mindustry/server/ServerControl.java b/server/src/mindustry/server/ServerControl.java
+index a286a38181df2f4837335b6697055713ea87f878..35eed417484d3c11b3889c664a0f9b27fac75f28 100644
+--- a/server/src/mindustry/server/ServerControl.java
++++ b/server/src/mindustry/server/ServerControl.java
+@@ -493,6 +493,7 @@ public class ServerControl implements ApplicationListener{
+ 
+         handler.register("version", "Displays server version info.", arg -> {
+             info("Version: Mindustry @-@ @ / build @", Version.number, Version.modifier, Version.type, Version.build + (Version.revision == 0 ? "" : "." + Version.revision));
++            info("Engine: @ @", Version.engineName, Version.engineVersion);
+             info("Java Version: @", OS.javaVersion);
+         });
+ 
