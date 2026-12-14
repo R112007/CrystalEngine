@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Tue, 15 Dec 2026 00:07:57 +0800
+Subject: [PATCH 14/14] Filter room sectors by campaign progress and open the
+ planet before room sync
+
+---
+ .../mindustry/ui/dialogs/PlanetDialog.java    | 44 ++++++++++++-------
+ 1 file changed, 29 insertions(+), 15 deletions(-)
+
+diff --git a/core/src/mindustry/ui/dialogs/PlanetDialog.java b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+index 9fc64ec33814ffaa8c7224db408e670a4a4cdc89..a425e5ad95b233b0a094d628b91f11c558c753ac 100644
+--- a/core/src/mindustry/ui/dialogs/PlanetDialog.java
++++ b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+@@ -239,8 +239,11 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+     /** show with no limitations, just as a map. */
+     @Override
+     public Dialog show(){
+-        if(net.client() && netClient.multiWorld){
+-            if(netClient.roomSectors.isEmpty()){
++        if(net.client() && (Vars.state.isCampaign() || netClient.multiWorld)){
++            if(Vars.state.isCampaign() && netClient.roomSectors.isEmpty()){
++                // The campaign world can arrive before the room's sector list.
++                Call.serverPacketReliable("crystal-room", "sync");
++            }else if(netClient.roomSectors.isEmpty()){
+                 showRoomMaps();
+                 return this;
+             }
+@@ -334,7 +337,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+     }
+ 
+     boolean roomView(){
+-        return net.client() && netClient.multiWorld && mode == look;
++        return net.client() && (Vars.state.isCampaign() || netClient.multiWorld) && mode == look;
+     }
+ 
+     void showRoomMaps(){
+@@ -344,6 +347,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+     void addTech(){
+         if(roomView()){
++            if(!netClient.multiWorld) return;
+             buttons.button("全部地图", Icon.map, this::showRoomMaps).size(200f, 54f).pad(2).bottom();
+             return;
+         }
+@@ -447,26 +451,32 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+     public void refreshRoom(){
+         if(isShown() && roomView()){
++            if(selected != null && !canSelect(selected)) selected = null;
++            rebuildButtons();
+             rebuildExpand();
+             updateSelected();
+         }
+     }
+ 
+     boolean roomBase(Sector sector){
+-        return netClient.roomSectors.containsKey(sector);
++        return sector == Vars.state.getSector() || netClient.roomSectors.containsKey(sector);
+     }
+ 
+     String roomName(Sector sector){
+         return sector.preset == null ? String.valueOf(sector.id) : sector.preset.localizedName;
+     }
+ 
++    boolean roomCaptured(Sector sector){
++        return netClient.roomCaptured.contains(crystalengine.RoomCampaign.key(sector));
++    }
++
+     boolean roomLaunch(Sector sector){
+-        return !roomBase(sector) && !netClient.roomBlocked.contains(sector) &&
+-            crystalengine.RoomCampaign.canLaunch(sector, s -> netClient.roomCaptured.contains(crystalengine.RoomCampaign.key(s)));
++        return netClient.multiWorld && !netClient.roomSectors.isEmpty() && !roomBase(sector) && !netClient.roomBlocked.contains(sector) &&
++            crystalengine.RoomCampaign.canLaunch(sector, this::roomCaptured);
+     }
+ 
+     boolean canSelect(Sector sector){
+-        if(roomView()) return roomBase(sector) || roomLaunch(sector) || sector.preset != null && sector.preset.requireUnlock;
++        if(roomView() && roomBase(sector)) return true;
+         if(mode == select) return sector.hasBase() && launchSector != null && sector.planet == launchSector.planet;
+ 
+         //sectors with addStartingItems = true can't be landed on, as they override the core and items of the interplanetary accelerator
+@@ -476,16 +486,20 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+         if(sector.planet.generator == null) return false;
+ 
+-        if(sector.isShielded()) return false;
++        if(roomView()){
++            if(netClient.roomBlocked.contains(sector) || crystalengine.RoomCampaign.shielded(sector, this::roomCaptured)) return false;
++        }else if(sector.isShielded()) return false;
+ 
+-        if(sector.hasBase() || sector.id == sector.planet.startSector) return true;
++        if(listedBase(sector) || sector.id == sector.planet.startSector) return true;
+ 
+         //preset sectors can only be selected once unlocked
+         if(sector.preset != null && sector.preset.requireUnlock){
+             TechNode node = sector.preset.techNode;
+-            return sector.preset.unlocked() || node == null || node.parent == null || (node.parent.content.unlocked() && (!(node.parent.content instanceof SectorPreset preset) || preset.sector.hasBase()));
++            return sector.preset.unlockedHost() || node == null || node.parent == null ||
++                (node.parent.content.unlockedHost() && (!(node.parent.content instanceof SectorPreset preset) || listedBase(preset.sector)));
+         }
+ 
++        if(roomView()) return roomLaunch(sector);
+         return mode == planetLaunch ? sector.planet.generator.allowAcceleratorLanding(sector) : sector.planet.generator.allowLanding(sector);
+     }
+ 
+@@ -522,7 +536,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+                     if(color != null){
+                         var destColor = Tmp.c1.set(color).mul(0.8f).a(state.uiAlpha);
+-                        if(!sec.isCaptured() && sec.preset != null && sec.preset.showHidden){
++                        if(!(roomView() ? roomCaptured(sec) : sec.isCaptured()) && sec.preset != null && sec.preset.showHidden){
+                             planets.drawSpecialSelection(sec, destColor, 0.026f, -0.001f);
+                         }else{
+                             planets.drawSelection(sec, destColor, 0.026f, -0.001f);
+@@ -611,8 +625,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         float iw = 64f/4f;
+         if(roomView()){
+             for(Sector sec : planet.sectors){
+-                if(!canSelect(sec) || !roomBase(sec) && sec.preset != null && !sec.preset.unlockedHost() && sec.preset.techNode != null &&
+-                    sec.preset.techNode.parent != null && !sec.preset.techNode.parent.content.unlockedHost()) continue;
++                if(!canSelect(sec) || !roomBase(sec) && (sec.preset == null || !sec.preset.requireUnlock)) continue;
+                 planets.drawPlane(sec, () -> {
+                     Draw.color(sec == Vars.state.getSector() ? Pal.accent : Color.white, state.uiAlpha);
+                     var icon = sec.preset == null ? Fonts.getLargeIcon("terrain") :
+@@ -710,7 +723,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                             playSelected();
+                         }
+ 
+-                        if(hovered != null && (roomView() || canSelect(hovered) || debugSelect)){
++                        if(hovered != null && (canSelect(hovered) || debugSelect)){
+                             selected = hovered;
+                         }
+ 
+@@ -1044,7 +1057,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             if(hovered != null){
+                 StringBuilder tx = hoverLabel.getText();
+                 if(roomView()){
+-                    tx.append("[accent][[ [white]").append(roomName(hovered)).append("[accent] ]");
++                    if(canSelect(hovered)) tx.append("[accent][[ [white]").append(roomName(hovered)).append("[accent] ]");
+                 }else if(!canSelect(hovered)){
+                     if(!(hovered.preset == null && !hovered.planet.allowLaunchToNumbered)){
+                         if(mode == planetLaunch){
+@@ -1260,6 +1273,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+     }
+ 
+     public void selectSector(Sector sector){
++        if(roomView() && sector != null && !canSelect(sector)) return;
+         selected = sector;
+         updateSelected();
+     }

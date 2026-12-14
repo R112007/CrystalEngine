@@ -227,7 +227,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         netServer.addPacketHandler("crystal-launch", this::openSector);
         netServer.addPacketHandler("crystal-room", (p, request) -> {
             if(!(p.con instanceof Peer peer) || !peer.hasConnected || request == null) return;
-            if("menu".equals(request)){
+            if("sync".equals(request)){
+                sendMaps(peer);
+            }else if("menu".equals(request)){
                 showMaps.get(peer);
             }else if(request.startsWith("map ")){
                 int index = Strings.parseInt(request.substring(4), -1);

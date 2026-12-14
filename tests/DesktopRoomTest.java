@@ -103,9 +103,20 @@ public class DesktopRoomTest{
             step = 2;
         }else if(step == 2 && sync.child("guest-ready").exists()){
             if(target.preset.unlockedHost()) throw new AssertionError("Expected locked destination");
+            // Simulate a mobile client opening the map before its room list arrives.
+            if(!owner && !standby){
+                netClient.multiWorld = false;
+                netClient.roomSectors.clear();
+                mobile = true;
+            }
             ui.paused.show();
             click(Core.bundle.get("planetmap"));
+            if(!ui.planet.isShown()) throw new AssertionError("Planet blocked");
+            if(!owner && !standby) mobile = false;
+            ui.planet.selectSector(SectorPresets.crateredBattleground.sector);
+            if(ui.planet.selected != null) throw new AssertionError("Distant sector visible");
             ui.planet.selectSector(target);
+            if(ui.planet.selected != target) throw new AssertionError("Missing next sector");
             mark(owner ? "host-view" : "guest-view");
             since = Time.millis();
             step = 3;
