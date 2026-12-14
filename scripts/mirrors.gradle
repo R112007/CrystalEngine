@@ -1,0 +1,31 @@
+// Applied to Settings in both the standalone Arc build and Mindustry's composite build.
+def useMirrors = providers.gradleProperty('crystalMirrors').getOrElse('true').toBoolean()
+if (useMirrors) {
+    pluginManagement.repositories {
+        maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
+        maven { url = 'https://maven.aliyun.com/repository/public' }
+        gradlePluginPortal()
+    }
+}
+
+gradle.projectsLoaded { build ->
+    build.rootProject.allprojects { project ->
+        if (useMirrors) {
+            [project.buildscript.repositories, project.repositories].each { repos ->
+                if (repos.is(project.buildscript.repositories)) {
+                    repos.maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
+                }
+                repos.maven { url = 'https://maven.aliyun.com/repository/public' }
+                repos.maven { url = 'https://repo.huaweicloud.com/repository/maven/' }
+            }
+        }
+        project.configurations.configureEach {
+            resolutionStrategy.eachDependency { dep ->
+                if (dep.requested.group == 'org.lwjgl' && dep.requested.version == '3.4.2-SNAPSHOT') {
+                    dep.useVersion('3.4.2')
+                    dep.because('The 3.4.2 snapshot metadata is no longer available')
+                }
+            }
+        }
+    }
+}

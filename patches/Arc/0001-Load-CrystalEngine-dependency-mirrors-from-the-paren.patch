@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 17:01:27 +0800
+Subject: [PATCH] Load CrystalEngine dependency mirrors from the parent
+ repository
+
+---
+ settings.gradle | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/settings.gradle b/settings.gradle
+index 69fe1159b46eba48f4889fb6682ed5983655e89a..616296c2b95ba5c278bb44d95cbec9472bdb5834 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -1,3 +1,5 @@
++apply from: new File(settingsDir.parentFile, 'scripts/mirrors.gradle')
++
+ include ":arc-core"
+ 
+ include ":extensions"

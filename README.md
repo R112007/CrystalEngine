@@ -49,3 +49,9 @@ git diff --cached --submodule=short
 控制台会输出失败工作树和补丁文件名。原开发目录保持不变。进入输出的 upgrade/work 或 upgrade/Arc 目录，解决冲突后执行 git add 和 git am --continue。通过 git format-patch -1 -o 导出修复的提交，放入根目录下 .codex-temp/resolutions/目标标签/子模块名/，文件名必须与失败补丁完全一致，包括序号。回根目录重新执行相同升级命令。修复文件只在升级对应标签时使用，成功后应移出该目录。
 
 重放完成只能确认源码一致性，不能证明网络协议或游戏行为兼容。切换分支和写入文件并非原子操作。遇到磁盘或权限错误时应先检查三个仓库的状态及 backup 分支。
+
+## 国内依赖镜像
+
+scripts/mirrors.gradle 由 Arc 和 work 的 settings.gradle 补丁加载，适用于 IDEA 同步和 Gradle 命令行。普通依赖优先使用阿里云公共仓库和华为云 Maven 镜像，保留上游仓库。命令行传入 -PcrystalMirrors=false 可关闭该脚本的镜像。Gradle Wrapper 发行包下载地址保持原样。
+
+org.lwjgl 组的 3.4.2-SNAPSHOT 元数据已失效，单独映射为 3.4.2 正式版。这条规则独立于镜像开关，其他版本沿用上游声明。更新时使用 scripts/updateUpstream.ps1，避免直接在子模块中 pull。若上游改动 settings.gradle 导致补丁冲突，按上文流程处理。IDEA 只关联 work 和 Arc 两个构建。
