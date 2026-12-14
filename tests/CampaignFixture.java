@@ -11,7 +11,7 @@ public class CampaignFixture{
     public static void main(String[] args){
         try{
             var sim = new Simulation();
-            sim.start(Path.of("."), "station", "station", 17689).get(30, TimeUnit.SECONDS);
+            sim.start(Path.of("."), "fixture", Path.of("basin.msav"), java.util.Map.of("fixture", sim), 17689).get(30, TimeUnit.SECONDS);
             var done = new CompletableFuture<Void>();
             Core.app.post(() -> {
                 try{
@@ -21,13 +21,20 @@ public class CampaignFixture{
                         logic.play();
                         state.wave = 7;
                         state.rules.defaultTeam.core().items.set(Items.copper, 321);
-                        SaveIO.save(new Fi("main.msav"));
+                        SaveIO.save(new Fi("campaign7.msav"));
                     }else{
-                        SaveIO.load(new Fi("data/main/world.msav"));
-                        if(!state.isCampaign() || state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != 321){
+                        SaveIO.load(new Fi("data/campaign7/world.msav"));
+                        if(!state.isCampaign() || state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != (args[1].equals("1") ? 321 : 320)){
                             throw new AssertionError("Campaign inventory or wave changed");
                         }
                         System.out.println("CAMPAIGN_OK tick=" + state.tick);
+                        logic.reset();
+                        SaveIO.load(new Fi("data/峡谷 测试/world.msav"));
+                        int count = state.rules.defaultTeam.core().items.get(Items.copper);
+                        Path baseline = Path.of("baseline.txt");
+                        if(args[1].equals("1")) Files.writeString(baseline, "" + count);
+                        else if(count != Integer.parseInt(Files.readString(baseline)) + 1) throw new AssertionError("Delivery failed");
+                        System.out.println("CARGO_OK copper=" + count);
                     }
                     done.complete(null);
                 }catch(Throwable e){ done.completeExceptionally(e); }

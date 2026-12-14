@@ -7,6 +7,7 @@ import arc.func.*;
 import arc.util.*;
 import mindustry.*;
 import mindustry.core.*;
+import mindustry.ctype.*;
 import mindustry.game.*;
 import mindustry.game.EventType.*;
 import mindustry.gen.*;
@@ -29,16 +30,27 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     private final CompletableFuture<Void> ready = new CompletableFuture<>(), stopped = new CompletableFuture<>();
     private volatile byte[] listing;
     private Fi directory, source, save;
-    private String id, destinations;
+    private String id, idle;
+    private Map<String, WorldNode> worlds;
+    private boolean syncing;
+    private long lastIdle;
     private int port;
     private long lastSave, lastListing;
 
-    public CompletableFuture<Void> start(Path root, String id, String destinations, int port){
+    public CompletableFuture<Void> start(Path root, String id, Path input, Map<String, WorldNode> worlds, int port){
         this.id = id;
-        this.destinations = destinations;
+        this.worlds = worlds;
+        var policies = new java.util.Properties();
+        Path config = root.resolve("idle.properties");
+        if(java.nio.file.Files.exists(config)){
+            try(var reader = java.nio.file.Files.newBufferedReader(config)){
+                policies.load(reader);
+            }catch(java.io.IOException e){ throw new java.io.UncheckedIOException(e); }
+        }
+        idle = policies.getProperty(id, policies.getProperty("*", "active"));
         this.port = port;
         directory = new Fi(root.resolve("data").resolve(id).toFile());
-        source = new Fi(root.resolve(id + ".msav").toFile());
+        source = new Fi(input.toFile());
         save = directory.child("world.msav");
         platform = new Platform(){
             public arc.struct.Seq<Fi> getWorkshopContent(Class<? extends mindustry.type.Publishable> type){
@@ -67,7 +79,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Vars.loadSettings();
         Core.settings.put("port", port);
         Fi unlocks = source.sibling("unlocked.txt");
-        if(id.equals("main") && !save.exists() && !SaveIO.backupFileFor(save).exists() && unlocks.exists()){
+        if(!save.exists() && !SaveIO.backupFileFor(save).exists() && unlocks.exists()){
             for(String name : unlocks.readString().split("\\R")) Core.settings.put(name + "-unlocked", true);
         }
         Vars.init();
@@ -95,34 +107,77 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Time.setDeltaProvider(() -> Math.min(Core.graphics.getDeltaTime() * 60f, maxDeltaServer));
         mods.eachClass(Mod::init);
         netServer.init();
-        String[] ids = destinations.split(", ");
+        String[] ids = worlds.keySet().toArray(new String[0]);
+        RoomTravel.install(ids, (player, target) -> {
+            if(!(player.con instanceof Peer peer) || !peer.hasConnected || peer.link.closed ||
+               peer.link.destination != null || id.equals(target) || !worlds.containsKey(target)) return false;
+            peer.link.destination = target;
+            return true;
+        });
         String[][] buttons = new String[ids.length + 1][1];
         for(int i = 0; i < ids.length; i++){
-            buttons[i][0] = (ids[i].equals(id) ? "[accent]● " : "") + ids[i];
+            buttons[i][0] = (ids[i].equals(id) ? "[accent]● " : "") + (i+1) + ". " + ids[i].replace("[", "[[");
         }
         buttons[ids.length][0] = "取消";
         int menu = Menus.registerMenu((p, option) -> {
             if(p.con instanceof Peer peer && peer.menuOpen){
                 peer.menuOpen = false;
-                if(option >= 0 && option < ids.length && !id.equals(ids[option])) peer.link.destination = ids[option];
+                if(option >= 0 && option < ids.length && !id.equals(ids[option])) RoomTravel.move(p, ids[option]);
             }
         });
-        netServer.clientCommands.<Player>register("world", "[id]", "List or change maps.", (args, p) -> {
+        netServer.clientCommands.<Player>register("world", "[id...]", "List or change maps.", (args, p) -> {
             if(!(p.con instanceof Peer peer) || !peer.hasConnected) return;
             if(args.length == 0){
                 peer.menuOpen = true;
-                Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id, buttons);
+                Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[["), buttons);
             }else if(!id.equals(args[0])){
-                peer.link.destination = args[0];
+                String target = args[0];
+                int n = Strings.parseInt(target.startsWith("#") ? target.substring(1) : target, -1);
+                if((target.startsWith("#") || !worlds.containsKey(target)) && n > 0 && n <= ids.length) target = ids[n-1];
+                if(!RoomTravel.move(p, target)) p.sendMessage("[scarlet]无法切换地图，请输入 /world");
             }
         });
-        Events.on(PlayerJoin.class, e -> e.player.sendMessage("[accent]/world[]  " + id + " | " + destinations));
+        netServer.clientCommands.<Player>register("g", "<message...>", "Room chat.", (args, p) -> {
+            String message = netServer.admins.filterMessage(p, args[0]);
+            if(message == null) return;
+            String line = "[accent][[" + id.replace("[", "[[") + "][] " + netServer.chatFormatter.format(p, message);
+            worlds.values().forEach(w -> w.broadcast(line));
+        });
+        netServer.clientCommands.<Player>register("ship", "<number> <item> <amount>", "Transfer core inventory.", (args, p) -> {
+            int n = Strings.parseInt(args[0], -1), amount = Strings.parseInt(args[2], -1);
+            var item = content.item(args[1]);
+            var core = state.rules.defaultTeam.core();
+            if(!p.admin || p.team() != state.rules.defaultTeam || core == null || item == null ||
+                amount <= 0 || n <= 0 || n > ids.length || ids[n-1].equals(id) || core.items.get(item) < amount){
+                p.sendMessage("[scarlet]请检查管理员权限、目标地图编号、物资名称和库存。");
+                return;
+            }
+            core.items.remove(item, amount);
+            worlds.get(ids[n-1]).deliver(item.name, amount).thenAccept(ok -> Core.app.post(() -> {
+                if(!ok){
+                    var current = state.rules.defaultTeam.core();
+                    (current == null ? core : current).items.add(item, amount);
+                }
+                if(p.isAdded()) p.sendMessage(ok ? "[green]运送成功" : "[scarlet]目标无法接收，已退回物资。");
+            }));
+        });
+        netServer.clientCommands.<Player>register("roomadmin", "<grant|revoke> <name...>", "Change room admin.", (args, p) -> {
+            if(!(p.con instanceof Peer host) || !host.link.owner) return;
+            boolean grant = args[0].equals("grant");
+            if(!grant && !args[0].equals("revoke")) return;
+            var targets = Groups.player.copy().select(other -> other != p && other.plainName().equals(args[1]));
+            if(targets.size != 1){ p.sendMessage("请指定本图唯一在线玩家名。"); return; }
+            var target = targets.first();
+            worlds.values().forEach(w -> w.admin(target.uuid(), target.usid(), grant));
+        });
+        Events.on(PlayerJoin.class, e -> e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天"));
         Events.fire(new ServerLoadEvent());
         try{
             Fi file = save.exists() || SaveIO.backupFileFor(save).exists() ? save : source;
-            if(id.equals("station") && file == source && !file.exists()){
-                Station.generate();
-            }else if(SaveIO.getMeta(file).isMap()){
+            if(file == save && !RoomCatalog.valid(file) && RoomCatalog.valid(SaveIO.backupFileFor(file))){
+                file = SaveIO.backupFileFor(file);
+            }
+            if(SaveIO.getMeta(file).isMap()){
                 var map = MapIO.createMap(file, true);
                 logic.reset();
                 world.loadMap(map);
@@ -135,6 +190,18 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
             net.host(port);
+            Events.on(UnlockEvent.class, e -> {
+                if(!syncing && state.isCampaign() && e.content.techNode != null){
+                    for(var w : worlds.values()) if(w != this) w.unlock(e.content.getContentType().name(), e.content.name);
+                }
+            });
+            Events.on(SectorCaptureEvent.class, e -> {
+                for(var w : worlds.values()) if(w != this) w.capture(e.sector.planet.name, e.sector.id);
+            });
+            Events.on(PlayerBanEvent.class, e -> shareBan(e.uuid, false, true));
+            Events.on(PlayerUnbanEvent.class, e -> shareBan(e.uuid, false, false));
+            Events.on(PlayerIpBanEvent.class, e -> shareBan(e.ip, true, true));
+            Events.on(PlayerIpUnbanEvent.class, e -> shareBan(e.ip, true, false));
             lastSave = Time.millis();
         }catch(Exception ex){
             throw new IllegalStateException(id, ex);
@@ -142,6 +209,13 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     }
 
     public void update(){
+        if(peers.isEmpty() && ready.isDone() && !idle.equals("active")){
+            if(idle.equals("sleep") || (idle.equals("slow") && Time.timeSinceMillis(lastIdle) < 100)){
+                if(Time.timeSinceMillis(lastSave) >= 60000) autosave();
+                return;
+            }
+            lastIdle = Time.millis();
+        }
         asyncCore.begin();
         logic.update();
         netServer.update();
@@ -152,14 +226,94 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             lastListing = Time.millis();
             ready.complete(null);
         }
-        if(Time.timeSinceMillis(lastSave) >= 60000){
-            lastSave = Time.millis();
-            try{ persist(); }catch(Exception e){ Log.err(e); }
-        }
+        if(Time.timeSinceMillis(lastSave) >= 60000) autosave();
+    }
+
+    private void autosave(){
+        lastSave = Time.millis();
+        try{ persist(); }catch(Exception e){ Log.err(e); }
+    }
+
+    public CompletableFuture<Void> barrier(){
+        var done = new CompletableFuture<Void>();
+        if(stopped.isDone()) done.complete(null);
+        else Core.app.post(() -> done.complete(null));
+        return done;
+    }
+
+    public void unlock(String type, String name){
+        if(!ready.isDone()) return;
+        Core.app.post(() -> {
+            if(!state.isCampaign()) return;
+            syncing = true;
+            try{
+                if(content.getByName(ContentType.valueOf(type), name) instanceof UnlockableContent u) u.unlock();
+            }finally{ syncing = false; }
+        });
+    }
+
+    public void capture(String planet, int sector){
+        if(!ready.isDone()) return;
+        Core.app.post(() -> {
+            var target = content.planet(planet);
+            if(target == null || !state.isCampaign() || sector < 0 || sector >= target.sectors.size) return;
+            var captured = target.sectors.get(sector);
+            captured.info.wasCaptured = true;
+            captured.saveInfo();
+        });
+    }
+
+    private void shareBan(String value, boolean ip, boolean banned){
+        if(!syncing) for(var w : worlds.values()) if(w != this) w.ban(value, ip, banned);
+    }
+
+    public void ban(String value, boolean ip, boolean banned){
+        if(!ready.isDone()) return;
+        Core.app.post(() -> {
+            syncing = true;
+            try{
+                var admins = netServer.admins;
+                if(ip){
+                    if(banned) admins.banPlayerIP(value);
+                    else admins.unbanPlayerIP(value);
+                }else{
+                    if(banned) admins.banPlayerID(value);
+                    else admins.unbanPlayerID(value);
+                }
+                if(banned) Groups.player.each(p -> value.equals(ip ? p.ip() : p.uuid()), p -> p.con.kick(KickReason.banned));
+            }finally{ syncing = false; }
+        });
+    }
+
+    public void admin(String uuid, String usid, boolean grant){
+        Core.app.post(() -> {
+            if(grant) netServer.admins.adminPlayer(uuid, usid);
+            else netServer.admins.unAdminPlayer(uuid);
+            Groups.player.each(p -> uuid.equals(p.uuid()), p -> p.admin = grant && usid.equals(p.usid()));
+        });
+    }
+
+    public CompletableFuture<Boolean> deliver(String name, int amount){
+        if(stopped.isDone()) return CompletableFuture.completedFuture(false);
+        var result = new CompletableFuture<Boolean>();
+        Core.app.post(() -> {
+            var core = state.rules.defaultTeam.core();
+            var item = content.item(name);
+            boolean fits = core != null && item != null && amount > 0 &&
+                amount <= core.storageCapacity - core.items.get(item);
+            if(fits) core.items.add(item, amount);
+            result.complete(fits);
+        });
+        return result;
+    }
+
+    public void broadcast(String text){
+        Core.app.post(() -> Call.sendMessage(text));
     }
 
     private void persist(){
         SaveIO.save(save);
+        netServer.admins.forceSave();
         Core.settings.forceSave();
         System.out.println("Saved " + id + " tick=" + state.tick);
     }

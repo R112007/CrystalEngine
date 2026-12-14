@@ -22,7 +22,14 @@ public interface WorldNode{
         }
     }
 
-    CompletableFuture<Void> start(Path root, String id, String destinations, int port);
+    CompletableFuture<Void> start(Path root, String id, Path source, java.util.Map<String, WorldNode> worlds, int port);
+    CompletableFuture<Void> barrier();
+    void unlock(String type, String name);
+    void capture(String planet, int sector);
+    void ban(String value, boolean ip, boolean banned);
+    void admin(String uuid, String usid, boolean grant);
+    CompletableFuture<Boolean> deliver(String item, int amount);
+    void broadcast(String message);
     void join(Link link, byte[] handshake, boolean transfer);
     void receive(Link link, byte[] data);
     void leave(Link link);

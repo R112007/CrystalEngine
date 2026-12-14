@@ -24,6 +24,7 @@ public final class RoomServer implements NetListener{
             return bytes;
         }
     });
+    private WorldNode entryWorld;
     private volatile boolean running = true;
     private final boolean managed = System.getenv("CRYSTAL_OWNER") != null;
     private boolean ownerConnected;
@@ -66,21 +67,19 @@ public final class RoomServer implements NetListener{
         try(var channel = java.nio.channels.FileChannel.open(root.resolve("data/room.lock"),
             StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.tryLock()){
             if(lock == null) throw new IOException("Room already running");
-            try(var files = Files.list(root)){
-                for(Path file : files.sorted().toList()){
-                    String name = file.getFileName().toString();
-                    if(Files.isRegularFile(file) && name.matches("[a-z0-9_-]{1,32}\\.msav")){
-                        worlds.put(name.substring(0, name.length()-5), createWorld());
-                    }
-                }
+            var catalog = new RoomCatalog(new arc.files.Fi(root.toFile()));
+            if(catalog.entry == null) throw new IOException("No enabled .msav files in " + root);
+            for(String id : catalog.files.keySet()){
+                if(!catalog.disabled.contains(id)) worlds.put(id, createWorld());
             }
-            if(!worlds.containsKey("main")) throw new IOException("Missing main.msav");
-            if(!worlds.containsKey("station")) worlds.put("station", createWorld());
+            entryWorld = worlds.get(catalog.entry);
             for(var entry : worlds.entrySet()){
-                entry.getValue().start(root, entry.getKey(), String.join(", ", worlds.keySet()), port).get(120, TimeUnit.SECONDS);
+                String id = entry.getKey();
+                entry.getValue().start(root, id, catalog.files.get(id).file().toPath(),
+                    Collections.unmodifiableMap(worlds), port).get(120, TimeUnit.SECONDS);
             }
             server.setMulticast(multicastGroup, multicastPort);
-            server.setDiscoveryHandler((address, handler) -> handler.respond(ByteBuffer.wrap(worlds.get("main").discovery())));
+            server.setDiscoveryHandler((address, handler) -> handler.respond(ByteBuffer.wrap(entryWorld.discovery())));
             server.addListener(this);
             server.bind(port, port);
             System.out.println("CRYSTAL_READY " + port + " " + worlds.keySet());
@@ -107,6 +106,11 @@ public final class RoomServer implements NetListener{
                 }
             }finally{
                 server.close();
+                // Flush inbound commands, deliveries and any returned inventory before saving.
+                for(int i = 0; i < 3; i++){
+                    CompletableFuture.allOf(worlds.values().stream().map(WorldNode::barrier)
+                        .toArray(CompletableFuture[]::new)).get(10, TimeUnit.SECONDS);
+                }
                 CompletableFuture.allOf(worlds.values().stream().map(WorldNode::stop)
                     .toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
             }
@@ -131,7 +135,7 @@ public final class RoomServer implements NetListener{
         final String address;
 
         byte[] hello;
-        WorldNode current = worlds.get("main"), next;
+        WorldNode current = entryWorld, next;
         Link active, pending;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
 

@@ -5,7 +5,13 @@ $jar = Join-Path $root 'work/server/build/libs/server-release.jar'
 $build = ((Get-Content "$root/version.properties" | Where-Object { $_ -like 'mindustryVersion=*' }) -split '[=.]')[1]
 $folder = Join-Path $root ('.codex-temp/room-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $folder | Out-Null
-Copy-Item "$root/work/core/assets/maps/default/caldera.msav" "$folder/underground.msav"
+Copy-Item "$root/work/core/assets/maps/default/caldera.msav" "$folder/basin.msav"
+Copy-Item "$root/work/core/assets/maps/default/canyon.msav" "$folder/峡谷 测试.MSAV"
+Copy-Item "$folder/basin.msav" "$folder/basin.msav-backup.msav"
+Copy-Item "$folder/basin.msav" "$folder/disabled.msav"
+Set-Content -Encoding utf8NoBOM "$folder/broken.msav" "bad"
+Set-Content -Encoding utf8NoBOM "$folder/selection.txt" @("campaign7", "disabled")
+Set-Content -Encoding utf8NoBOM "$folder/idle.properties" @("*=slow", "basin=sleep", "campaign7=active")
 Push-Location $folder
 try {
     javac -cp $jar -d . "$root/tests/RoomTest.java" "$root/tests/CampaignFixture.java"
@@ -13,15 +19,21 @@ try {
     java -cp ".;$jar" CampaignFixture create
     if ($LASTEXITCODE) { throw 'Campaign creation failed' }
     foreach ($round in 1,2) {
+        if ($round -eq 2) {
+            # Recover an old room without its seed and with only a backup left.
+            Remove-Item -LiteralPath "$folder/峡谷 测试.MSAV"
+            Move-Item -LiteralPath "$folder/data/峡谷 测试/world.msav" -Destination "$folder/data/峡谷 测试/world.msav-backup.msav" -Force
+        }
         $runtime = if ($round -eq 1) { $jar } else { Join-Path $root 'work/desktop/build/libs/Mindustry.jar' }
         $exe = if ($round -eq 1) { 'java' } else { $DesktopJava }
-        $start = [Diagnostics.ProcessStartInfo]::new($exe, "-cp `"$runtime`" crystalengine.RoomServer . $Port")
+        $start = [Diagnostics.ProcessStartInfo]::new($exe, "-Dstdout.encoding=UTF-8 -cp `"$runtime`" crystalengine.RoomServer . $Port")
         if ($round -eq 2) { $start.EnvironmentVariables['CRYSTAL_OWNER'] = 'test-local-ticket' }
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $start.WorkingDirectory = $folder
         $start.RedirectStandardInput = $true
         $start.RedirectStandardOutput = $true
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
         $server = [Diagnostics.Process]::Start($start)
         try {
             do {
@@ -41,9 +53,9 @@ try {
             $server.WaitForExit()
             if ($server.ExitCode) { throw 'Room process failed' }
         }
-        java -cp ".;$jar" CampaignFixture verify
+        java -cp ".;$jar" CampaignFixture verify $round
         if ($LASTEXITCODE) { throw 'Campaign verification failed' }
-        foreach ($id in 'main','station','underground') {
+        foreach ($id in 'campaign7','basin','峡谷 测试') {
             if (!(Test-Path "data/$id/world.msav")) { throw "Missing save for $id" }
         }
     }
