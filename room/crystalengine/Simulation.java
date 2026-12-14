@@ -61,14 +61,22 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         directory = new Fi(root.resolve("data").resolve(id).toFile());
         source = new Fi(input.toFile());
         save = directory.child("world.msav");
+        var required = new arc.struct.Seq<Fi>();
+        Fi list = source.sibling("content-mods.txt");
+        if(secret != null && list.exists()){
+            for(String path : list.readString().split("\\R")) if(!path.isEmpty()) required.add(new Fi(path));
+        }
         platform = new Platform(){
+            public ClassLoader loadJar(Fi jar, ClassLoader parent) throws Exception{
+                return context == null ? Platform.super.loadJar(jar, parent) : ((Platform)Core.files).loadJar(jar, parent);
+            }
+
+            public rhino.Context getScriptContext(){
+                return context == null ? Platform.super.getScriptContext() : ((Platform)Core.files).getScriptContext();
+            }
+
             public arc.struct.Seq<Fi> getWorkshopContent(Class<? extends mindustry.type.Publishable> type){
-                var files = new arc.struct.Seq<Fi>();
-                Fi list = source.sibling("content-mods.txt");
-                if(type == Mods.LoadedMod.class && secret != null && list.exists()){
-                    for(String path : list.readString().split("\\R")) if(!path.isEmpty()) files.add(new Fi(path));
-                }
-                return files;
+                return type == Mods.LoadedMod.class ? required.copy() : new arc.struct.Seq<>();
             }
         };
         net = new Net(this);
@@ -77,7 +85,10 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             ready.completeExceptionally(error);
             stopped.completeExceptionally(error);
             for(Link link : peers.keySet()) link.closed = true;
-        });
+        }){
+            public boolean isAndroid(){ return context != null; }
+            public boolean isMobile(){ return false; }
+        };
         return ready;
     }
 
@@ -99,6 +110,11 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             }
         }
         Vars.init();
+        for(Fi file : platform.getWorkshopContent(Mods.LoadedMod.class)){
+            if(!mods.list().contains(mod -> mod.enabled() && mod.file.equals(file))){
+                throw new IllegalStateException("地图 " + id + " 加载模组失败 " + file.name());
+            }
+        }
         UI.loadColors();
         Fonts.loadContentIconsHeadless();
         content.createBaseContent();
@@ -228,7 +244,16 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             if(file == save && !RoomCatalog.valid(file) && RoomCatalog.valid(SaveIO.backupFileFor(file))){
                 file = SaveIO.backupFileFor(file);
             }
-            if(SaveIO.getMeta(file).isMap()){
+            var meta = SaveIO.getMeta(file);
+            if(context != null && meta.mods != null){
+                for(String spec : meta.mods){
+                    var mod = mods.getMod(spec.split(":", 2)[0]);
+                    if(mod == null || !mod.enabled()){
+                        throw new IllegalStateException("缺少存档模组 " + spec);
+                    }
+                }
+            }
+            if(meta.isMap()){
                 var map = MapIO.createMap(file, true);
                 logic.reset();
                 world.loadMap(map);
@@ -277,7 +302,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             Events.on(PlayerIpUnbanEvent.class, e -> shareBan(e.ip, true, false));
             lastSave = Time.millis();
         }catch(Exception ex){
-            throw new IllegalStateException(id, ex);
+            throw new IllegalStateException("地图 " + id + " " + ex.getMessage(), ex);
         }
     }
 

@@ -121,7 +121,6 @@ public final class RoomHost{
                 mods.eachEnabled(mod -> {
                     if(!mod.meta.hidden) paths.append(mod.file.absolutePath()).append('\n');
                 });
-                if(mobile != null && paths.length() > 0) throw new IOException("安卓多地图开房暂不支持内容模组。");
                 for(var item : imports.entrySet()){
                     if(catalog.disabled.contains(item.getKey())) continue;
                     Fi dest = root.child(item.getKey() + ".msav");

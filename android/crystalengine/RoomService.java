@@ -24,17 +24,22 @@ public final class RoomService extends Service{
         ResultReceiver callback = intent.getParcelableExtra("result", ResultReceiver.class);
         room = new RoomServer(intent.getStringExtra("secret"), getApplicationContext(), this::loader);
         new Thread(() -> {
+            var cache = new arc.files.Fi(new java.io.File(getCodeCacheDir(), "room-mods"));
             try{
+                if(cache.exists() && !cache.deleteDirectory()) throw new java.io.IOException("无法清理房间模组缓存");
                 room.run(Paths.get(intent.getStringExtra("root")), intent.getIntExtra("port", 6567),
                     () -> callback.send(1, null));
                 callback.send(0, null);
             }catch(Throwable error){
                 android.util.Log.e("CrystalRoom", "Room failed", error);
                 Bundle data = new Bundle();
-                data.putString("error", error.toString());
+                Throwable cause = error instanceof java.util.concurrent.ExecutionException && error.getCause() != null
+                    ? error.getCause() : error;
+                data.putString("error", cause.getMessage() == null ? cause.toString() : cause.getMessage());
                 callback.send(-1, data);
             }finally{
                 // Dispose all world threads, even if a world failed during initialization.
+                cache.deleteDirectory();
                 android.os.Process.killProcess(android.os.Process.myPid());
             }
         }, "Room selector").start();
