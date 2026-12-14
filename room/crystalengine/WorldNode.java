@@ -36,14 +36,40 @@ public interface WorldNode{
     final class Progress{
         private final java.util.Set<String> keys = new java.util.TreeSet<>();
         private final java.util.List<WorldNode> listeners = new java.util.ArrayList<>();
+        private final java.util.Map<String, Integer> paid = new java.util.TreeMap<>();
         private final Path file;
         private boolean dirty;
 
         public Progress(Path root) throws java.io.IOException{
             file = root.resolve("data/campaign.txt");
-            if(Files.exists(file)) keys.addAll(Files.readAllLines(file));
+            if(Files.exists(file)) for(String line : Files.readAllLines(file)){
+                if(!line.startsWith("paid\t")){
+                    keys.add(line);
+                    continue;
+                }
+                int split = line.lastIndexOf('\t');
+                if(split <= 5) continue;
+                try{
+                    int amount = Integer.parseInt(line.substring(split + 1));
+                    if(amount > 0) paid.put(line.substring(5, split), amount);
+                }catch(NumberFormatException ignored){}
+            }
             Path captures = root.resolve("captured.txt");
             if(Files.exists(captures)) dirty = keys.addAll(Files.readAllLines(captures));
+        }
+
+        public synchronized int paid(String key){ return paid.getOrDefault(key, 0); }
+
+        public synchronized void setPaid(String key, int amount){
+            if(amount == paid(key)) return;
+            if(amount == 0) paid.remove(key);
+            else paid.put(key, amount);
+            dirty = true;
+            for(var node : listeners) node.researchProgress(key, amount);
+        }
+
+        public synchronized void sendPaid(java.util.function.BiConsumer<String, Integer> send){
+            paid.forEach(send);
         }
 
         public synchronized boolean contains(String key){ return keys.contains(key); }
@@ -71,7 +97,9 @@ public interface WorldNode{
         public synchronized void flush() throws java.io.IOException{
             if(!dirty) return;
             Path temp = file.resolveSibling("campaign.tmp");
-            Files.write(temp, keys);
+            var lines = new java.util.ArrayList<>(keys);
+            paid.forEach((key, amount) -> lines.add("paid\t" + key + "\t" + amount));
+            Files.write(temp, lines);
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             dirty = false;
         }
@@ -82,6 +110,7 @@ public interface WorldNode{
     void configure(Progress progress, String owner, Object context);
     CompletableFuture<Void> start(Path root, String id, Path source, java.util.Map<String, WorldNode> worlds, int port);
     CompletableFuture<Void> barrier();
+    void researchProgress(String key, int amount);
     void unlock(String type, String name);
     void capture(String planet, int sector);
     void ban(String value, boolean ip, boolean banned);

@@ -15,7 +15,7 @@ try {
         $server = Join-Path $root 'work/server/build/libs/server-release.jar'
         javac -cp $server -d . "$root/tests/CampaignFixture.java"
         if ($LASTEXITCODE) { throw 'Fixture compilation failed' }
-        java -cp ".;$server" CampaignFixture create
+        java -cp ".;$server" CampaignFixture create partial
         if ($LASTEXITCODE) { throw 'Campaign creation failed' }
     }
     javac -cp $jar -d . "$root/tests/DesktopRoomTest.java"
@@ -36,7 +36,7 @@ try {
         if (!$client.process.WaitForExit(90000)) { throw "Timeout $($client.role)" }
         if ($client.process.ExitCode) { throw "Failed $($client.role)" }
     }
-    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
+    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed','partial','completed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
     foreach ($marker in $markers){
         Write-Output "$marker $(Get-Content sync/$marker)"
     }

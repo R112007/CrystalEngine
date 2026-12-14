@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 22:26:21 +0800
+Subject: [PATCH 11/11] Display shared partial research contributions without
+ changing local saves
+
+---
+ core/src/mindustry/core/NetClient.java        | 16 +++++++++++++++
+ .../mindustry/ui/dialogs/ResearchDialog.java  | 20 ++++++++++++-------
+ 2 files changed, 29 insertions(+), 7 deletions(-)
+
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index bdf5e7f50e926271bd6ef1b15944a4215345f703..44ad5beb55bbc42b0cd69c5c374de06b371c6d70 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -77,10 +77,22 @@ public class NetClient implements ApplicationListener{
+     /** Room menu index by sector. Duplicate saves require the full menu. */
+     public final ObjectIntMap<mindustry.type.Sector> roomSectors = new ObjectIntMap<>();
+ 
++    /** Room contributions are separate from the local campaign settings. */
++    public final ObjectIntMap<String> roomPaid = new ObjectIntMap<>();
++
+     public NetClient(){
++        addPacketHandler("crystal-paid", value -> {
++            int split = value.lastIndexOf('\t');
++            if(!multiWorld || split <= 0) return;
++            String key = value.substring(0, split);
++            int amount = Strings.parseInt(value.substring(split + 1), 0);
++            if(amount > 0) roomPaid.put(key, amount);
++            else roomPaid.remove(key);
++        });
+         addPacketHandler("crystal-room", value -> {
+             multiWorld = true;
+             roomSectors.clear();
++            roomPaid.clear();
+             roomOwner = value.startsWith("2-owner\n");
+             if(!roomOwner && !value.startsWith("2\n")) return;
+             String[] locations = value.substring(value.indexOf('\n') + 1).split("\n", -1);
+@@ -99,6 +111,7 @@ public class NetClient implements ApplicationListener{
+         net.handleClient(Connect.class, packet -> {
+             multiWorld = roomOwner = false;
+             roomSectors.clear();
++            roomPaid.clear();
+             Log.info("Connecting to server: @", packet.addressTCP);
+ 
+             player.admin = false;
+@@ -507,6 +520,9 @@ public class NetClient implements ApplicationListener{
+     public static void worldDataBegin(){
+         Groups.clear();
+         netClient.removed.clear();
++        // Wait for the destination's join packet before enabling research again.
++        netClient.roomOwner = false;
++        netClient.roomPaid.clear();
+         logic.reset();
+         netClient.connecting = true;
+ 
+diff --git a/core/src/mindustry/ui/dialogs/ResearchDialog.java b/core/src/mindustry/ui/dialogs/ResearchDialog.java
+index aa0c264516042dae1f709081444a80974a9c082f..8d0886017a1f8039f188b2102c5346e0e3e67926 100644
+--- a/core/src/mindustry/ui/dialogs/ResearchDialog.java
++++ b/core/src/mindustry/ui/dialogs/ResearchDialog.java
+@@ -400,9 +400,13 @@ public class ResearchDialog extends BaseDialog{
+         itemDisplay.rebuild(items);
+     }
+ 
++    boolean roomTree(){
++        return net.client() && !netClient.roomSectors.isEmpty() && state.isCampaign() &&
++            root.node == state.getSector().planet.techTree;
++    }
++
+     boolean roomResearch(){
+-        return net.client() && netClient.roomOwner && !netClient.roomSectors.isEmpty() && state.isCampaign() &&
+-            root.node == state.getSector().planet.techTree && player.team() == state.rules.defaultTeam;
++        return roomTree() && netClient.roomOwner && player.team() == state.rules.defaultTeam;
+     }
+ 
+     boolean selectable(TechNode node){
+@@ -679,19 +683,21 @@ public class ResearchDialog extends BaseDialog{
+                 b.add().grow();
+                 b.table(desc -> {
+                     desc.left().defaults().left();
+-                    desc.add(selectable || roomResearch() ? node.content.localizedName : "[accent]???");
++                    desc.add(selectable || roomTree() ? node.content.localizedName : "[accent]???");
+                     desc.row();
+                     if(locked(node) || (debugShowRequirements && !net.client())){
+ 
+-                        if(roomResearch()){
++                        if(roomTree()){
++                            String prefix = state.getSector().planet.name + "/" + node.content.name + "/";
+                             for(ItemStack cost : node.requirements){
+                                 desc.table(row -> {
+                                     row.image(cost.item.uiIcon).size(24f).padRight(4f);
+-                                    row.label(() -> cost.item.localizedName + " " +
+-                                        (player.core() == null ? 0 : player.core().items.get(cost.item)) + " / " + cost.amount);
++                                    row.label(() -> cost.item.localizedName + " 已投入 " +
++                                        netClient.roomPaid.get(prefix + cost.item.name, 0) + " / " + cost.amount +
++                                        "  核心库存 " + (player.core() == null ? 0 : player.core().items.get(cost.item)));
+                                 }).left().row();
+                             }
+-                            desc.add("使用当前地图核心库存").color(Color.lightGray);
++                            desc.add(roomResearch() ? "点击投入当前地图的可用材料" : "仅房主可研究").color(Color.lightGray);
+                         }else if(net.client()){
+                             desc.add("@locked").color(Pal.remove);
+                         }else{

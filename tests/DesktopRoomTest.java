@@ -56,6 +56,8 @@ public class DesktopRoomTest{
     }
 
     static void campaignUpdate(){
+        int paid = netClient.roomPaid.get("serpulo/junction/copper", 0);
+        int copper = state.rules.defaultTeam.core().items.get(Items.copper);
         if(step < 2){
             if(Core.scene.getDialog() == null || Core.scene.getDialog().find(e -> e instanceof TextButton b && "2. b".contentEquals(b.getText())) == null) return;
             click("取消");
@@ -79,7 +81,7 @@ public class DesktopRoomTest{
             since = Time.millis();
             step = 4;
         }else if(step == 4 && Blocks.conveyor.unlockedHost() && Time.timeSinceMillis(since) > 1200){
-            if(Blocks.junction.unlockedHost() || state.rules.defaultTeam.core().items.get(Items.copper) != 316)
+            if(Blocks.junction.unlockedHost() || copper != 2 || paid != 0)
                 throw new AssertionError("Unexpected research or charge");
             ui.research.hide();
             if(!owner){
@@ -95,15 +97,36 @@ public class DesktopRoomTest{
         }else if(!owner && step == 9 && state.getSector() == SectorPresets.frozenForest.sector){
             if(!Blocks.conveyor.unlockedHost() || Blocks.junction.unlockedHost()) throw new AssertionError("Lost research after transfer");
             mark("guest-moved");
-            step = 5;
+            since = Time.millis();
+            step = 10;
         }else if(owner && step == 8 && sync.child("guest-moved").exists()){
-            if(Blocks.junction.unlockedHost() || state.rules.defaultTeam.core().items.get(Items.copper) != 316)
+            if(Blocks.junction.unlockedHost() || copper != 2 || paid != 0)
                 throw new AssertionError("Guest research accepted");
             if(state.getSector() != SectorPresets.groundZero.sector) throw new AssertionError("Host moved");
             mark("host-stayed");
+            mindustry.gen.Call.serverPacketReliable("crystal-research", "junction");
+            since = Time.millis();
+            step = 10;
+        }else if(step == 10 && paid == 2 && (!owner || copper == 0)){
+            if(Blocks.junction.unlockedHost()) throw new AssertionError("Premature unlock");
+            if(owner){
+                mindustry.gen.Call.serverPacketReliable("crystal-room", "map 1");
+                since = Time.millis();
+                step = 11;
+            }else{
+                mark("partial");
+                step = 12;
+            }
+        }else if(owner && step == 11 && state.getSector() == SectorPresets.frozenForest.sector &&
+            netClient.roomOwner && paid == 2 && sync.child("partial").exists()){
+            mindustry.gen.Call.serverPacketReliable("crystal-research", "junction");
+            step = 12;
+        }else if(step == 12 && Blocks.junction.unlockedHost() && paid == 0 &&
+            copper == 500 - Blocks.junction.techNode.requirements[0].amount + 2){
+            if(owner) mark("completed");
             step = 5;
         }else if(step >= 3 && Time.timeSinceMillis(since) > 15000){
-            throw new AssertionError("Campaign timeout " + step);
+            throw new AssertionError("Campaign timeout " + step + " paid=" + paid + " copper=" + copper + " unlocked=" + Blocks.junction.unlockedHost());
         }
     }
 

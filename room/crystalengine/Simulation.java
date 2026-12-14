@@ -208,20 +208,28 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 Call.infoToast(p.con, "[scarlet]已研究或未满足前置条件。", 3f);
                 return;
             }
-            var cost = mindustry.type.ItemStack.copy(node.requirements);
-            for(int i = 0; i < cost.length; i++){
-                cost[i].amount = Math.max(0, cost[i].amount - node.finishedRequirements[i].amount);
-                if(core.items.get(cost[i].item) < cost[i].amount){
-                    Call.infoToast(p.con, "[scarlet]本图核心不足，需要 " + cost[i].item.name + " " + cost[i].amount, 3f);
-                    return;
-                }
-            }
+            String prefix = state.getSector().planet.name + "/" + node.content.name + "/";
             String key = "unlock\t" + node.content.getContentType().name() + "\t" + node.content.name;
             synchronized(progress){
                 if(progress.contains(key)) return;
-                core.items.remove(cost);
-                for(int i = 0; i < cost.length; i++) node.finishedRequirements[i].amount += cost[i].amount;
-                node.save();
+                boolean complete = true, spent = false;
+                for(var req : node.requirements){
+                    String itemKey = prefix + req.item.name;
+                    int paid = progress.paid(itemKey);
+                    int used = Math.max(0, Math.min(req.amount - paid, core.items.get(req.item)));
+                    if(used > 0){
+                        core.items.remove(req.item, used);
+                        paid += used;
+                        progress.setPaid(itemKey, paid);
+                        spent = true;
+                    }
+                    if(paid < req.amount) complete = false;
+                }
+                if(!complete){
+                    Call.infoToast(p.con, spent ? "已投入材料，研究进度已保留" : "本图核心没有可投入的材料", 3f);
+                    return;
+                }
+                for(var req : node.requirements) progress.setPaid(prefix + req.item.name, 0);
                 node.content.unlock();
             }
             p.sendMessage("[green]已研究 " + node.content.name);
@@ -262,6 +270,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             StringBuilder locations = new StringBuilder(peer.link.owner ? "2-owner" : "2");
             for(String name : ids) locations.append('\n').append(worlds.get(name).sectorKey());
             Call.clientPacketReliable(peer, "crystal-room", locations.toString());
+            if(state.isCampaign() && progress != null){
+                progress.sendPaid((key, amount) -> Call.clientPacketReliable(peer, "crystal-paid", key + "\t" + amount));
+            }
             if(!peer.transfer) showMaps.get(peer);
             e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天");
         });
@@ -372,6 +383,14 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         if(stopped.isDone()) done.complete(null);
         else Core.app.post(() -> done.complete(null));
         return done;
+    }
+
+    public void researchProgress(String key, int amount){
+        Core.app.post(() -> {
+            for(Peer peer : peers.values()){
+                if(peer.hasConnected) Call.clientPacketReliable(peer, "crystal-paid", key + "\t" + amount);
+            }
+        });
     }
 
     public void unlock(String type, String name){
