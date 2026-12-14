@@ -1,0 +1,51 @@
+# CrystalEngine
+
+这是独立的 Mindustry 引擎补丁仓库。根仓库记录官方基准提交、补丁和新增源码。首个补丁把根目录 src 下的 Java 源码加入 core。当前尚未实现多世界。
+
+## 目录与版本
+
+- work 为 Anuken/Mindustry，初始版本 v160.8。Arc 取自 Anuken/Arc，按 Mindustry 的 gradle.properties 中 archash 配对。
+- patches/work 和 patches/Arc 保存按文件名排序的 Git 邮件补丁。每个功能尽量使用独立的线性提交。
+- src/crystalengine 放新增 Java 代码。这里的改动直接在根仓库提交。
+- .codex-temp 存放验证工作树、旧补丁和冲突现场，不进入版本控制。
+
+在仓库根目录使用 PowerShell 7 和 Git。当前机器已经初始化。只有全新克隆主仓库后才需要执行以下两步。
+
+~~~powershell
+git submodule update --init --depth 1
+./scripts/applyPatches.ps1
+~~~
+
+子模块的 ignore=all 用于防止日常 git add 意外把打过补丁的提交写为上游版本。根仓库状态不会列出子模块内的改动。分别用 git -C work status 和 git -C Arc status 检查。不要在开发中的子模块直接 pull 或 update。
+
+## 日常开发
+
+在 work 或 Arc 里修改并提交源码。若首次克隆后处于 detached HEAD，可以先在相应子模块用 git switch -c 创建开发分支。然后从根目录执行以下命令。
+
+~~~powershell
+./scripts/genPatches.ps1
+git diff --cached
+git commit -m "Refresh engine patches"
+~~~
+
+生成脚本要求子模块干净，并在临时工作树重放补丁，比较 Git 树对象后才替换旧补丁。请勿提交构建生成的无关文件。如果仅有换行符差异，先用 git diff 检查。
+
+## 更新官方版本
+
+先保存所有开发提交和补丁。下面用初始标签演示参数格式，升级时换成目标版本。
+
+~~~powershell
+./scripts/updateUpstream.ps1 v160.8
+git diff --cached --submodule=short
+./scripts/checkServer.ps1
+~~~
+
+脚本从两个官方仓库获取同名标签，在 Arc 的本地对象和标签最近 60 个提交中解析 archash。若解析失败，先在 Arc 获取包含所需提交的更完整历史。两个子模块均验证通过后，脚本创建本地 backup/时间戳 分支，切换到新分支并暂存基准和补丁。检查编译和联机后，在根仓库提交升级。脚本不推送远程。暂存的升级提交前不要再次运行升级或生成脚本。
+
+本机已缓存 Gradle 和依赖时可执行 ./scripts/checkServer.ps1 -Offline。该选项只使用缓存，通过 offline.gradle 识别已缓存的镜像依赖。测试脚本 ./tests/patches.ps1 在临时本地仓库验证升级、冲突保护和重试。
+
+## 升级冲突
+
+控制台会输出失败工作树和补丁文件名。原开发目录保持不变。进入输出的 upgrade/work 或 upgrade/Arc 目录，解决冲突后执行 git add 和 git am --continue。通过 git format-patch -1 -o 导出修复的提交，放入根目录下 .codex-temp/resolutions/目标标签/子模块名/，文件名必须与失败补丁完全一致，包括序号。回根目录重新执行相同升级命令。修复文件只在升级对应标签时使用，成功后应移出该目录。
+
+重放完成只能确认源码一致性，不能证明网络协议或游戏行为兼容。切换分支和写入文件并非原子操作。遇到磁盘或权限错误时应先检查三个仓库的状态及 backup 分支。

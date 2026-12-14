@@ -2,6 +2,7 @@
 param([ValidateSet('apply','generate','update')][string]$Mode, [string]$Version)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path $PSScriptRoot
 $id = Get-Date -Format 'yyyyMMdd-HHmmss-ffff'
 $temp = Join-Path $root ".codex-temp/$id"
@@ -32,7 +33,15 @@ function Test-Series($name,$base,$patches,$label) {
     $files = @(Get-ChildItem -LiteralPath $patches -Filter '*.patch' -File | Sort-Object Name)
     try {
         foreach ($f in $files) {
-            Invoke-RepoGit $dir am -q -3 --no-gpg-sign $f.FullName
+            $inputPatch = $f.FullName
+            if ($label -eq 'upgrade') {
+                $fix = "$root/.codex-temp/resolutions/$Version/$name/$($f.Name)"
+                if (Test-Path -LiteralPath $fix -PathType Leaf) {
+                    Write-Host "Using resolved patch $fix"
+                    $inputPatch = $fix
+                }
+            }
+            Invoke-RepoGit $dir am -q -3 --no-gpg-sign $inputPatch
         }
     } catch {
         Write-Warning "Conflict in $dir applying $($f.FullName). Original checkout unchanged."
@@ -75,6 +84,9 @@ try {
         $series = "$root/patches/$n"
         if ($Mode -eq 'generate') {
             if (Invoke-RepoGit $root status --porcelain -- "patches/$n") { throw "Save existing patch edits first: $n" }
+            if ($heads[$n] -eq $old[$n] -and (Get-ChildItem -LiteralPath $series -Filter '*.patch' -File)) {
+                throw "Pristine checkout in $n with existing patches. Apply them before generating."
+            }
             $series = "$temp/export/$n"
             Export-Series $n $old[$n] $series
         }

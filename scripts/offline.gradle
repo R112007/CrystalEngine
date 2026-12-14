@@ -1,0 +1,7 @@
+allprojects {
+    [buildscript.repositories, repositories].each { repos ->
+        repos.maven { url = "https://maven.aliyun.com/repository/gradle-plugin" }
+        repos.maven { url = "https://maven.aliyun.com/repository/public" }
+        repos.gradlePluginPortal()
+    }
+}
