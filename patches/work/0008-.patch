@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 20:50:40 +0800
+Subject: [PATCH 8/8] =?UTF-8?q?=E5=8C=85=E5=90=8D=E4=BF=AE=E6=94=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ android/build.gradle | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/android/build.gradle b/android/build.gradle
+index 857d863dfbc32158a950b66684513b2f65c1d1c3..7e4a26bfe015177452bf566e744e8348d7dd82f3 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -28,7 +28,7 @@ task deploy(type: Copy){
+ }
+ 
+ android{
+-    namespace = "io.anuke.crystalengine"
++    namespace = "io.r112007.crystalengine"
+     buildToolsVersion = '36.0.0'
+     compileSdk = 36
+     sourceSets{
+@@ -59,7 +59,7 @@ android{
+         Integer vcode = props['androidBuildCode']?.toInteger() ?: 1
+         def versionNameResult = "$versionNumber-$versionType-${getBuildVersion().replace(" ", "-")}"
+ 
+-        applicationId "io.anuke.crystalengine"
++        applicationId "io.r112007.crystalengine"
+         minSdkVersion 21
+         targetSdkVersion 36
+ 
+@@ -155,7 +155,7 @@ task copyAndroidNatives(){
+ }
+ 
+ task run(type: Exec){
+-    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.anuke.crystalengine/mindustry.android.AndroidLauncher'
++    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.r112007.crystalengine/mindustry.android.AndroidLauncher'
+ }
+ 
+ if(!project.ext.hasSprites()){

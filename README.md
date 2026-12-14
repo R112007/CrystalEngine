@@ -4,7 +4,7 @@
 
 ## Android 安装与原版数据迁移
 
-Android 应用名为 CrystalEngine，包名为 `io.anuke.crystalengine`，可与原版 `io.anuke.mindustry` 共存。默认数据目录为 `/storage/emulated/0/Android/data/io.anuke.crystalengine/files/`。桌面版路径不变。
+Android 应用名为 CrystalEngine，包名为 `io.r112007.crystalengine`，可与原版 `io.anuke.mindustry` 共存。默认数据目录为 `/storage/emulated/0/Android/data/io.r112007.crystalengine/files/`。桌面版路径不变。
 
 1. 在原版「设置 → 数据 → 导出数据」保存 ZIP 到下载目录。只导入自己信任的备份，模组可以执行代码。
 2. 在 CrystalEngine 主菜单打开「设置 → 数据 → 导入数据（含原版）」，确认后选择 ZIP，无需解压。
@@ -61,6 +61,8 @@ java -cp "D:\CrystalEngine\work\server\build\libs\server-release.jar" crystaleng
 使用 PowerShell 7 和 JDK 21 执行 `./tests/claj-room.ps1 -ClajSource D:\src\claj`，参数指向 CLaJ 2.4.5 源码目录（已测提交 `c5bc107`）。脚本编译并启动本地中继和房间，默认端口分别为 17794 和 17795，结束时清理测试进程和临时目录。
 
 ## 目录与版本
+
+[补丁和脚本使用指南](docs/patches.md) 提供首次克隆、日常提交、更新上游、解决冲突、构建和推送的操作示例。
 
 - work 为 Anuken/Mindustry，初始版本 v160.8。Arc 取自 Anuken/Arc，按 Mindustry 的 gradle.properties 中 archash 配对。
 - patches/work 和 patches/Arc 保存按文件名排序的 Git 邮件补丁。每个功能尽量使用独立的线性提交。
