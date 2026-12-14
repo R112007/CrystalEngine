@@ -69,8 +69,20 @@ git push -u origin main
 | `scripts/engine.ps1` | 以上三个入口共用的实现，日常使用入口脚本即可 |
 | `scripts/checkServer.ps1` | 编译服务端类。加 `-Offline` 使用缓存的 Gradle、依赖和 `offline.gradle` |
 | `scripts/setupWindowsPackr.ps1` | 下载并校验 Windows 打包工具和运行时，默认放在 `.gradle/packr/v4/` |
+| `scripts/signAndroid.ps1` | 使用本机密钥签署已构建的 Android release APK 并校验签名 |
 | `scripts/mirrors.gradle` | Gradle 同步时自动加载国内镜像。可用 `-PcrystalMirrors=false` 关闭镜像 |
 | `tests/patches.ps1` | 用临时仓库验证升级、冲突保护和重试 |
+
+## 签署 Android 正式版
+
+从根目录运行以下命令，按提示在本地终端输入密码。脚本使用 Android SDK 中的 zipalign 和 apksigner，检查对齐后签名，验证通过后才替换 `work/deploy/CrystalEngine-release.apk`。
+
+~~~powershell
+./work/gradlew.bat -p work :android:assembleRelease
+./scripts/signAndroid.ps1
+~~~
+
+默认密钥为 `$HOME/Downloads/crystalEngine.jks`，别名为 `crystalengine-alias`。可用 `-KeyStore`、`-Alias` 和 `-BuildTools` 覆盖路径、别名和 SDK 工具目录。脚本读取 `android-release-unsigned.apk`。如果已通过 Gradle 的 `RELEASE_*` 属性签名，直接使用 Gradle 输出的已签名 APK。请将密钥和密码保存在仓库之外。
 
 ## 升级 Anuken 版本
 

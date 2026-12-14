@@ -110,6 +110,7 @@ public class RoomTest implements NetListener, AutoCloseable{
         try(var a = new RoomTest("first"); var b = new RoomTest("second")){
             String main = a.load();
             check(main.equals(b.load()));
+            check(a.menus.poll(5, TimeUnit.SECONDS) != null && b.menus.poll(5, TimeUnit.SECONDS) != null);
             a.move("missing");
             a.move("");
             var menu = a.menus.poll(5, TimeUnit.SECONDS);
@@ -119,7 +120,7 @@ public class RoomTest implements NetListener, AutoCloseable{
             choice.option = 2;
             a.client.sendTCP(choice);
             String canyon = a.load();
-            check(!main.equals(canyon));
+            check(!main.equals(canyon) && a.menus.poll(300, TimeUnit.MILLISECONDS) == null);
             int x = a.snapshots, y = b.snapshots;
             Thread.sleep(900);
             check(a.snapshots > x && b.snapshots > y && b.resets == 0 && b.loads.isEmpty());

@@ -157,11 +157,18 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 if(option >= 0 && option < ids.length && !id.equals(ids[option])) RoomTravel.move(p, ids[option]);
             }
         });
+        Cons<Peer> showMaps = peer -> {
+            if(!peer.hasConnected || peer.link.closed || peer.link.destination != null) return;
+            peer.menuOpen = true;
+            Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[[") + "[]\n输入 /world 可再次打开", buttons);
+        };
+        netServer.addPacketHandler("crystal-room", (p, request) -> {
+            if("menu".equals(request) && p.con instanceof Peer peer && !peer.menuOpen) showMaps.get(peer);
+        });
         netServer.clientCommands.<Player>register("world", "[id...]", "List or change maps.", (args, p) -> {
             if(!(p.con instanceof Peer peer) || !peer.hasConnected) return;
             if(args.length == 0){
-                peer.menuOpen = true;
-                Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[["), buttons);
+                showMaps.get(peer);
             }else if(!id.equals(args[0])){
                 String target = args[0];
                 int n = Strings.parseInt(target.startsWith("#") ? target.substring(1) : target, -1);
@@ -237,7 +244,12 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             var target = targets.first();
             worlds.values().forEach(w -> w.admin(target.uuid(), target.usid(), grant));
         });
-        Events.on(PlayerJoin.class, e -> e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天"));
+        Events.on(PlayerJoin.class, e -> {
+            if(!(e.player.con instanceof Peer peer)) return;
+            Call.clientPacketReliable(peer, "crystal-room", "1");
+            if(!peer.transfer) showMaps.get(peer);
+            e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天");
+        });
         Events.fire(new ServerLoadEvent());
         try{
             Fi file = save.exists() || SaveIO.backupFileFor(save).exists() ? save : source;
@@ -446,6 +458,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         if(stopped.isDone()){ link.closed = true; return; }
         Core.app.post(() -> {
             Peer peer = new Peer(link);
+            peer.transfer = transfer;
             peers.put(link, peer);
             try{
                 Connect c = new Connect();
@@ -500,7 +513,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
 
     private final class Peer extends NetConnection{
         final Link link;
-        boolean menuOpen;
+        boolean menuOpen, transfer;
         Peer(Link link){ super(link.address); this.link = link; }
         public boolean isConnected(){ return !link.closed; }
         public void close(){ link.closed = true; }

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: R112007 <1828746771@qq.com>
 Date: Mon, 14 Dec 2026 19:29:17 +0800
-Subject: [PATCH 6/8] Enable isolated Android room hosting and multi-document
+Subject: [PATCH 6/9] Enable isolated Android room hosting and multi-document
  selection
 
 ---

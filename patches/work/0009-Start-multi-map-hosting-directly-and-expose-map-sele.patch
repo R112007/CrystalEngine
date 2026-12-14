@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 21:31:47 +0800
+Subject: [PATCH 9/9] Start multi-map hosting directly and expose map selection
+ in the pause menu
+
+---
+ core/src/mindustry/core/NetClient.java          |  4 ++++
+ core/src/mindustry/ui/dialogs/HostDialog.java   |  6 ++++--
+ core/src/mindustry/ui/dialogs/PausedDialog.java | 13 +++++++++++--
+ 3 files changed, 19 insertions(+), 4 deletions(-)
+
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index 9de8c2d1f068acbd7b61dda823b6ac9bf84e5d98..ecec50bbe67e30aaa4bf9a3cd7fd0aae2e5d355e 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -73,9 +73,13 @@ public class NetClient implements ApplicationListener{
+     private ObjectMap<String, Seq<Cons<byte[]>>> customBinaryPacketHandlers = new ObjectMap<>();
+     private static final ClientBuildPlans plansOut = new ClientBuildPlans();
+ 
++    public boolean multiWorld;
++
+     public NetClient(){
++        addPacketHandler("crystal-room", value -> multiWorld = true);
+ 
+         net.handleClient(Connect.class, packet -> {
++            multiWorld = false;
+             Log.info("Connecting to server: @", packet.addressTCP);
+ 
+             player.admin = false;
+diff --git a/core/src/mindustry/ui/dialogs/HostDialog.java b/core/src/mindustry/ui/dialogs/HostDialog.java
+index 2d92faed47851efba41e764e95f59e3f76a3ee3e..f7d766668b8d8c04b0133df5ad495d57e19385cd 100644
+--- a/core/src/mindustry/ui/dialogs/HostDialog.java
++++ b/core/src/mindustry/ui/dialogs/HostDialog.java
+@@ -80,8 +80,10 @@ public class HostDialog extends BaseDialog{
+ 
+         if(Core.app.isDesktop() || crystalengine.RoomHost.mobile != null){
+             cont.row();
+-            cont.button("多地图联机", () -> crystalengine.RoomHost.show(this))
+-                .colspan(3).width(w).height(60f).padTop(8f).disabled(b -> !portField[0].isValid());
++            cont.add().width(65f);
++            cont.button("多地图联机", () -> crystalengine.RoomHost.start(this))
++                .width(w).height(60f).padTop(8f).disabled(b -> !portField[0].isValid());
++            cont.button(Icon.settings, () -> crystalengine.RoomHost.configure(this)).size(65f, 60f).padTop(8f).padLeft(6f).tooltip("房间配置");
+         }
+ 
+         shown(() -> {
+diff --git a/core/src/mindustry/ui/dialogs/PausedDialog.java b/core/src/mindustry/ui/dialogs/PausedDialog.java
+index bb0442435f9f7c0f2472eec9f4844188a5ff4d9f..dad28c42458b9fd6e93e501da7a1156de15d35f0 100644
+--- a/core/src/mindustry/ui/dialogs/PausedDialog.java
++++ b/core/src/mindustry/ui/dialogs/PausedDialog.java
+@@ -48,6 +48,11 @@ public class PausedDialog extends BaseDialog{
+         addCloseListener();
+     }
+ 
++    private void chooseWorld(){
++        hide();
++        Call.serverPacketReliable("crystal-room", "menu");
++    }
++
+     void rebuild(){
+         cont.clear();
+ 
+@@ -95,7 +100,9 @@ public class PausedDialog extends BaseDialog{
+             cont.row();
+ 
+             //the button runs out of space when the editor button is added, so use the mobile text
+-            cont.button(state.isEditor() ? "@hostserver.mobile" : "@hostserver", Icon.host, () -> {
++            if(net.client() && netClient.multiWorld){
++                cont.button("切换地图", Icon.map, this::chooseWorld).colspan(2).width(dw * 2 + 10f);
++            }else cont.button(state.isEditor() ? "@hostserver.mobile" : "@hostserver", Icon.host, () -> {
+                 if(net.server() && steam){
+                     platform.inviteFriends();
+                 }else{
+@@ -149,7 +156,9 @@ public class PausedDialog extends BaseDialog{
+                 cont.row();
+             }
+ 
+-            cont.buttonRow("@hostserver.mobile", Icon.host, ui.host::show).disabled(b -> net.active());
++            if(net.client() && netClient.multiWorld){
++                cont.buttonRow("切换地图", Icon.map, this::chooseWorld);
++            }else cont.buttonRow("@hostserver.mobile", Icon.host, ui.host::show).disabled(b -> net.active());
+ 
+             cont.buttonRow("@quit", Icon.exit, this::showQuitConfirm).update(s -> {
+                 s.setText(control.saves.getCurrent() != null && control.saves.getCurrent().isAutosave() ? "@save.quit" : "@quit");

@@ -30,11 +30,32 @@ public final class RoomHost{
         return value;
     }
 
-    public static void show(HostDialog host){
+    private static Fi root(){
         var slot = control.saves.getCurrent();
         String key = slot == null ? "custom-" + Integer.toHexString(state.map.name().hashCode()) : slot.file.nameWithoutExtension();
         Fi root = dataDirectory.child("rooms").child(key);
         root.mkdirs();
+        return root;
+    }
+
+    public static void start(HostDialog host){
+        try{
+            Fi root = root();
+            var catalog = new RoomCatalog(root);
+            Map<String, Fi> imports = new TreeMap<>();
+            if(catalog.files.isEmpty()){
+                catalog.entry = "当前地图";
+                catalog.disabled.remove(catalog.entry);
+                imports.put(catalog.entry, null);
+            }
+            var claj = mods.getMod("claj");
+            String relay = mobile == null && claj != null && claj.enabled() ? Core.settings.getString("crystal-room-relay", "") : "";
+            open(host, root, catalog, imports, null, relay);
+        }catch(Exception error){ ui.showException(error); }
+    }
+
+    public static void configure(HostDialog host){
+        Fi root = root();
         var catalog = new RoomCatalog(root);
         Map<String, Fi> imports = new TreeMap<>();
         String current = "当前地图";
@@ -42,13 +63,13 @@ public final class RoomHost{
             imports.put(current, null);
             catalog.entry = current;
         }
-        BaseDialog dialog = new BaseDialog("多地图联机");
+        BaseDialog dialog = new BaseDialog("房间配置");
         dialog.addCloseButton();
         Table body = mobile == null ? dialog.cont : new Table();
         if(mobile != null) dialog.cont.pane(body).grow();
-        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。进入后输入 /world 切换。原存档保持不变。").wrap().width(530f).row();
+        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。保存后点击「多地图联机」开房。原存档保持不变。").wrap().width(530f).row();
         Table list = new Table();
-        Set<String> reserved = new TreeSet<>(OS.isWindows ? String.CASE_INSENSITIVE_ORDER : Comparator.<String>naturalOrder());
+        Set<String> reserved = OS.isWindows ? new TreeSet<>(String.CASE_INSENSITIVE_ORDER) : new TreeSet<>();
         reserved.addAll(catalog.files.keySet());
         reserved.addAll(imports.keySet());
         Runnable refresh = () -> {
@@ -107,51 +128,57 @@ public final class RoomHost{
         }).row();
         if(mobile == null) body.button("打开房间目录", () -> Core.app.openFolder(root.absolutePath())).size(300f, 52f).row();
         var claj = mods.getMod("claj");
-        var relay = new arc.scene.ui.TextField("");
+        var relay = new arc.scene.ui.TextField(Core.settings.getString("crystal-room-relay", ""));
         if(mobile == null && claj != null && claj.enabled()){
             relay.setMessageText("可选 CLaJ 中继地址 host:port，留空仅直连");
             body.add(relay).size(530f, 48f).row();
         }
-        dialog.buttons.button("启动房间", () -> {
-            if(player.name.trim().isEmpty()){ ui.showInfo("@noname"); return; }
-            if(hosting || (child != null && child.isAlive())){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
-            if(catalog.entry == null){ ui.showInfo("请至少选择一个存档。"); return; }
-            try{
-                StringBuilder paths = new StringBuilder();
-                mods.eachEnabled(mod -> {
-                    if(!mod.meta.hidden) paths.append(mod.file.absolutePath()).append('\n');
-                });
-                for(var item : imports.entrySet()){
-                    if(catalog.disabled.contains(item.getKey())) continue;
-                    Fi dest = root.child(item.getKey() + ".msav");
-                    if(dest.exists()) throw new IOException("文件已存在 " + dest.name());
-                    if(item.getValue() == null) SaveIO.save(dest);
-                    else item.getValue().copyTo(dest);
-                }
-                root.child("selection.txt").writeString(catalog.entry + "\n" + String.join("\n", catalog.disabled));
-                StringBuilder unlocked = new StringBuilder();
-                for(ContentType type : ContentType.all){
-                    for(Content item : content.getBy(type)){
-                        if(item instanceof UnlockableContent u && u.unlocked() && !u.alwaysUnlocked)
-                            unlocked.append(type.name()).append('\t').append(u.name).append('\n');
-                    }
-                }
-                root.child("unlocked.txt").writeString(unlocked.toString());
-                StringBuilder captured = new StringBuilder();
-                for(var planet : content.planets()){
-                    for(var sector : planet.sectors){
-                        if(sector.info.wasCaptured || sector.isCaptured())
-                            captured.append("capture\t").append(planet.name).append('\t').append(sector.id).append('\n');
-                    }
-                }
-                root.child("captured.txt").writeString(captured.toString());
-                root.child("content-mods.txt").writeString(paths.toString());
-                launch(root, Core.settings.getInt("port", port), relay.getText().trim());
-                dialog.hide();
-                host.hide();
-            }catch(Exception e){ ui.showException(e); }
-        }).size(210f, 58f);
+        dialog.buttons.button("保存配置", () -> open(host, root, catalog, imports, dialog, relay.getText().trim())).size(210f, 58f);
         dialog.show();
+    }
+
+    private static void open(HostDialog host, Fi root, RoomCatalog catalog, Map<String, Fi> imports, BaseDialog dialog, String relay){
+        if(player.name.trim().isEmpty()){ ui.showInfo("@noname"); return; }
+        if(hosting || (child != null && child.isAlive())){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
+        if(catalog.entry == null){ ui.showInfo("请至少选择一个存档。"); return; }
+        try{
+            StringBuilder paths = new StringBuilder();
+            mods.eachEnabled(mod -> {
+                if(!mod.meta.hidden) paths.append(mod.file.absolutePath()).append('\n');
+            });
+            for(var item : imports.entrySet()){
+                if(catalog.disabled.contains(item.getKey())) continue;
+                Fi dest = root.child(item.getKey() + ".msav");
+                if(dest.exists()) throw new IOException("文件已存在 " + dest.name());
+                if(item.getValue() == null) SaveIO.save(dest);
+                else item.getValue().copyTo(dest);
+            }
+            root.child("selection.txt").writeString(catalog.entry + "\n" + String.join("\n", catalog.disabled));
+            if(dialog != null){
+                Core.settings.put("crystal-room-relay", relay);
+                dialog.hide();
+                return;
+            }
+            StringBuilder unlocked = new StringBuilder();
+            for(ContentType type : ContentType.all){
+                for(Content item : content.getBy(type)){
+                    if(item instanceof UnlockableContent u && u.unlocked() && !u.alwaysUnlocked)
+                        unlocked.append(type.name()).append('\t').append(u.name).append('\n');
+                }
+            }
+            root.child("unlocked.txt").writeString(unlocked.toString());
+            StringBuilder captured = new StringBuilder();
+            for(var planet : content.planets()){
+                for(var sector : planet.sectors){
+                    if(sector.info.wasCaptured || sector.isCaptured())
+                        captured.append("capture\t").append(planet.name).append('\t').append(sector.id).append('\n');
+                }
+            }
+            root.child("captured.txt").writeString(captured.toString());
+            root.child("content-mods.txt").writeString(paths.toString());
+            launch(root, Core.settings.getInt("port", port), relay);
+            host.hide();
+        }catch(Exception e){ ui.showException(e); }
     }
 
     private static void launch(Fi root, int listenPort, String relay) throws Exception{
@@ -182,8 +209,13 @@ public final class RoomHost{
         }
         File java = new File(System.getProperty("java.home"), OS.isWindows ? "bin/java.exe" : "bin/java");
         StringJoiner cp = new StringJoiner(File.pathSeparator);
-        for(String path : System.getProperty("java.class.path").split(File.pathSeparator)){
-            cp.add(new File(path).getAbsolutePath());
+        // Packr can start the JVM with a relative classpath. The child runs in the room directory.
+        File bundled = new File(System.getProperty("java.home"), "desktop.jar");
+        if(bundled.isFile()) cp.add(bundled.getCanonicalPath());
+        var source = Class.forName("crystalengine.RoomServer", false, RoomHost.class.getClassLoader()).getProtectionDomain().getCodeSource();
+        if(source != null) cp.add(new File(source.getLocation().toURI()).getCanonicalPath());
+        for(String path : System.getProperty("java.class.path", "").split(File.pathSeparator)){
+            if(!path.isEmpty()) cp.add(new File(path).getAbsolutePath());
         }
         if(new File("bundles/bundle.properties").isFile()) cp.add(new File(".").getAbsolutePath());
         var builder = new ProcessBuilder(java.getAbsolutePath(), "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", cp.toString(),

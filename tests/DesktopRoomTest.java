@@ -5,7 +5,6 @@ import arc.util.*;
 import mindustry.desktop.DesktopLauncher;
 import mindustry.game.EventType.*;
 import mindustry.game.Gamemode;
-import mindustry.gen.Call;
 import static mindustry.Vars.*;
 
 /** Drives the actual SDL desktop application. Each client has its own data directory. */
@@ -39,17 +38,15 @@ public class DesktopRoomTest{
             new Fi("canyon.msav").copyTo(room.child("峡谷 测试.msav"));
             Core.settings.put("hostinfo", true);
             ui.host.show();
+            // Simulate native launchers with an unusable java.class.path.
+            System.setProperty("java.class.path", "missing.jar");
             click("多地图联机");
-            Time.runTask(36f, () -> {
-                ScreenUtils.saveScreenshot(sync.child("selection.png"));
-                click("启动房间");
-            });
         }
         Events.run(Trigger.update, DesktopRoomTest::update);
     }
 
     static void click(String label){
-        Core.scene.root.find(e -> e instanceof TextButton b && label.contentEquals(b.getText())).fireClick();
+        Core.scene.getDialog().find(e -> e instanceof TextButton b && label.contentEquals(b.getText())).fireClick();
     }
 
     static void update(){
@@ -68,12 +65,18 @@ public class DesktopRoomTest{
         if(player.admin != owner) throw new AssertionError("Wrong admin status");
         String map = state.map.name();
         if(step < 2 && map.equals("Ancient Caldera")){
+            if(Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) == null) return;
             mark(owner ? "host-ready" : "guest-ready");
+            if(owner) click("取消");
             tick = state.tick;
             since = Time.millis();
             step = 2;
         }else if(owner && step == 2 && sync.child("guest-ready").exists() && Time.timeSinceMillis(since) > 1500){
-            Call.sendChatMessage("/world 峡谷 测试");
+            ui.paused.show();
+            click("切换地图");
+            step = 7;
+        }else if(owner && step == 7 && Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) != null){
+            click("2. 峡谷 测试");
             step = 3;
         }else if(owner && step == 3 && map.equals("Canyon")){
             since = Time.millis();
@@ -83,7 +86,7 @@ public class DesktopRoomTest{
             step = 5;
         }else if(!owner && step == 2 && sync.child("host-moved").exists() && map.equals("Ancient Caldera") && state.tick > tick + 30){
             mark("guest-stayed");
-            Call.sendChatMessage("/world 2");
+            click("2. 峡谷 测试");
             step = 3;
         }else if(!owner && step == 3 && map.equals("Canyon")){
             since = Time.millis();
