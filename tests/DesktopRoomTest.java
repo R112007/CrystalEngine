@@ -15,7 +15,9 @@ public class DesktopRoomTest{
     static double tick;
     static boolean owner;
     static int port;
-    static boolean campaign = new Fi("campaign7.msav").exists();
+    static boolean launch = new Fi("launch.txt").exists();
+    static boolean standby = launch && new Fi("launch.txt").readString().trim().equals("standby");
+    static boolean campaign = launch || new Fi("campaign7.msav").exists();
     static Fi sync = new Fi("sync");
 
     static void mark(String name){
@@ -37,29 +39,45 @@ public class DesktopRoomTest{
             String key = "custom-" + Integer.toHexString(state.map.name().hashCode());
             if(campaign){
                 logic.reset();
+                if(standby){
+                    world.loadSector(SectorPresets.frozenForest.sector);
+                    logic.play();
+                    state.wave = 12;
+                    state.rules.defaultTeam.core().items.set(Items.copper, 789);
+                    control.saves.saveSector(state.getSector());
+                    logic.reset();
+                }
                 world.loadSector(SectorPresets.groundZero.sector);
                 logic.play();
                 state.wave = 3;
+                if(launch){
+                    state.rules.waves = state.rules.attackMode = false;
+                    state.getSector().info.wasCaptured = true;
+                    Blocks.junction.unlock();
+                    Blocks.router.unlock();
+                    SectorPresets.groundZero.unlock();
+                    for(var stack : Loadouts.basicShard.requirements()) state.rules.defaultTeam.core().items.set(stack.item, 3000);
+                }
                 control.saves.saveSector(state.getSector());
                 key = control.saves.getCurrent().file.nameWithoutExtension();
             }
             Fi room = dataDirectory.child("rooms/" + key);
             room.mkdirs();
-            if(campaign){
+            if(campaign && !launch){
                 new Fi("campaign7.msav").copyTo(room.child("a.msav"));
                 new Fi("campaign7.msav").copyTo(room.child("data/a/world.msav"));
                 new Fi("追加.msav").copyTo(room.child("b.msav"));
                 Items.copper.unlock();
                 Blocks.router.techNode.finishedRequirements[0].amount = 1;
                 Blocks.router.techNode.save();
-            }else new Fi("caldera.msav").copyTo(room.child("入口.MSAV"));
-            new Fi("canyon.msav").copyTo(room.child("峡谷 测试.msav"));
+            }else if(!launch) new Fi("caldera.msav").copyTo(room.child("入口.MSAV"));
+            if(!launch) new Fi("canyon.msav").copyTo(room.child("峡谷 测试.msav"));
             Core.settings.put("hostinfo", true);
             ui.host.show();
             // Simulate native launchers with an unusable java.class.path.
             System.setProperty("java.class.path", "missing.jar");
             click("多地图联机");
-            if(campaign){
+            if(campaign && !launch){
                 click("使用房间");
                 var backup = room.child("backups").list()[0].child("a");
                 if(mindustry.io.SaveIO.getMeta(backup.child("single.msav")).wave != 3 ||
@@ -71,6 +89,65 @@ public class DesktopRoomTest{
 
     static void click(String label){
         Core.scene.getDialog().find(e -> e instanceof TextButton b && label.contentEquals(b.getText())).fireClick();
+    }
+
+    static void launchUpdate(){
+        boolean initiator = owner == new Fi("launch.txt").readString().trim().equals("host");
+        var target = SectorPresets.frozenForest.sector;
+        if(step < 2){
+            if(Core.scene.getDialog() == null || Core.scene.getDialog().find(e -> e instanceof TextButton b && "取消".contentEquals(b.getText())) == null) return;
+            click("取消");
+            if(netClient.roomSectors.size != (standby ? 2 : 1)) throw new AssertionError("Expected one map");
+            mark(owner ? "host-ready" : "guest-ready");
+            since = Time.millis();
+            step = 2;
+        }else if(step == 2 && sync.child("guest-ready").exists()){
+            if(target.preset.unlockedHost()) throw new AssertionError("Expected locked destination");
+            ui.paused.show();
+            click(Core.bundle.get("planetmap"));
+            ui.planet.selectSector(target);
+            mark(owner ? "host-view" : "guest-view");
+            since = Time.millis();
+            step = 3;
+        }else if(step == 3 && sync.child("host-view").exists() && sync.child("guest-view").exists()){
+            if(standby){
+                if(netClient.roomSectors.get(target, -1) != -2) throw new AssertionError("Expected standby base");
+                if(initiator){
+                    mark("planet");
+                    click(Core.bundle.get("sectors.go"));
+                    mark("existing");
+                }
+                step = initiator ? 8 : 4;
+                return;
+            }
+            if(owner) mindustry.gen.Call.serverPacketReliable("crystal-research", target.preset.name);
+            step = 10;
+        }else if(step == 10 && target.preset.unlockedHost() && Time.timeSinceMillis(since) > 900){
+            if(!ui.planet.isShown()) throw new AssertionError("No planet");
+            if(initiator){
+                mark("planet");
+                click(Core.bundle.get("sectors.launch"));
+            }
+            step = 4;
+            since = Time.millis();
+        }else if(step == 4 && initiator && Time.timeSinceMillis(since) > 800){
+            mark("loadout");
+            click(Core.bundle.get("launch.text"));
+            step = 8;
+        }else if(step == 4 && !initiator && netClient.roomSectors.get(target, -1) >= 0 && sync.child("launched").exists()){
+            if(state.getSector() != SectorPresets.groundZero.sector) throw new AssertionError("Moved both players");
+            if(standby ? state.rules.defaultTeam.core().items.get(Items.copper) != 3000 : state.rules.defaultTeam.core().items.get(Items.copper) >= 3000) throw new AssertionError("No charge");
+            mark("stayed");
+            click(Core.bundle.get("sectors.go"));
+            step = 8;
+        }else if(step == 8 && state.getSector() == target && netClient.roomSectors.size == 2){
+            if(standby && state.wave != 12) throw new AssertionError("Wave lost");
+            if(state.rules.defaultTeam.core().items.get(Items.copper) != (standby ? 789 : 2000)) throw new AssertionError("Cargo lost");
+            mark(initiator ? "launched" : "followed");
+            step = 9;
+        }else if(step == 9 && sync.child("followed").exists()){
+            step = 5;
+        }else if(Time.timeSinceMillis(since) > 30000) throw new AssertionError("Launch timeout " + step);
     }
 
     static void campaignUpdate(){
@@ -110,7 +187,7 @@ public class DesktopRoomTest{
             step = 8;
         }else if(!owner && step == 8 && Time.timeSinceMillis(since) > 900){
             mark("planet");
-            click("前往地图");
+            click(Core.bundle.get("sectors.go"));
             step = 9;
         }else if(!owner && step == 9 && state.getSector() == SectorPresets.frozenForest.sector){
             if(!Blocks.conveyor.unlockedHost() || Blocks.junction.unlockedHost()) throw new AssertionError("Lost research after transfer");
@@ -166,6 +243,22 @@ public class DesktopRoomTest{
             if(net.active()) return;
             var first = SectorPresets.groundZero.sector;
             var second = SectorPresets.frozenForest.sector;
+            if(launch && owner){
+                if(first.save == null || second.save == null) return;
+                if(standby && !dataDirectory.child("rooms/" + first.save.file.nameWithoutExtension() +
+                    "/links/sector-" + second.planet.id + "-" + second.id + ".txt").exists()) return;
+                if(standby && second.save.meta.wave != 12) throw new AssertionError("Saved wave lost");
+                logic.reset();
+                first.save.load();
+                if(standby ? state.rules.defaultTeam.core().items.get(Items.copper) != 3000 : state.rules.defaultTeam.core().items.get(Items.copper) >= 3000) throw new AssertionError("Charge lost");
+                mark("solo-restored");
+                state.set(mindustry.core.GameState.State.playing);
+                ui.host.show();
+                click("多地图联机");
+                step = 20;
+                since = Time.millis();
+                return;
+            }
             if(owner){
                 if(first.save == null || second.save == null || !Blocks.junction.unlocked()) return;
                 if(!Blocks.conveyor.unlocked() || Blocks.router.techNode.finishedRequirements[0].amount != 1)
@@ -193,7 +286,7 @@ public class DesktopRoomTest{
                 since = Time.millis();
                 return;
             }else{
-                if(first.save != null || second.save != null || Blocks.junction.unlocked() || Blocks.conveyor.unlocked())
+                if(first.save != null || second.save != null || SectorPresets.frozenForest.unlocked() || Blocks.junction.unlocked() || Blocks.conveyor.unlocked())
                     throw new AssertionError("Guest progress changed");
                 mark("guest-isolated");
                 step = 7;
@@ -203,6 +296,12 @@ public class DesktopRoomTest{
         }
         if(!net.client() || !state.isGame() || netClient.isConnecting() || !player.isAdded()) return;
         if(campaign && step >= 20){
+            if(launch && step == 20 && netClient.roomOwner && netClient.roomSectors.containsKey(SectorPresets.frozenForest.sector)){
+                mark("room-resumed");
+                step = 21;
+                netClient.disconnectQuietly();
+                Time.runTask(180f, Core.app::exit);
+            }
             if(step == 20 && netClient.roomOwner && netClient.roomPaid.get("serpulo/router/copper", 0) == 3 &&
                 netClient.roomCaptured.contains("serpulo/" + SectorPresets.frozenForest.sector.id)){
                 if(state.wave != 9 || state.rules.defaultTeam.core().items.get(Items.copper) != 123 ||
@@ -217,7 +316,8 @@ public class DesktopRoomTest{
         }
         if(player.admin != owner) throw new AssertionError("Wrong admin status");
         if(campaign){
-            campaignUpdate();
+            if(launch) launchUpdate();
+            else campaignUpdate();
             return;
         }
         String map = state.map.name();

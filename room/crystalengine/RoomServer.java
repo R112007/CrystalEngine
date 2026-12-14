@@ -14,7 +14,7 @@ import static mindustry.Vars.*;
 
 /** One public ArcNet endpoint. Only the selector thread changes routing. */
 public final class RoomServer implements NetListener{
-    private final Map<String, WorldNode> worlds = new TreeMap<>();
+    private final Map<String, WorldNode> worlds = new ConcurrentSkipListMap<>();
     private final Server server = new Server(256 * 1024, 16384, new PacketSerializer(){
         public Object read(ByteBuffer buffer){
             if(!buffer.hasRemaining() || buffer.get(buffer.position()) == -2) return super.read(buffer);
@@ -89,6 +89,15 @@ public final class RoomServer implements NetListener{
                 if(!catalog.disabled.contains(id)) worlds.put(id, createWorld());
             }
             Progress progress = new Progress(root);
+            progress.mapOrder.addAll(worlds.keySet());
+            Path manifest = root.resolve("standby.txt");
+            if(managed && Files.exists(manifest)){
+                for(String line : Files.readAllLines(manifest)){
+                    String[] pair = line.split("\\t");
+                    if(pair.length == 1) progress.blocked.add(pair[0]);
+                    else if(pair[1].matches("sector-[0-9]+-[0-9]+")) progress.standby.put(pair[0], pair[1]);
+                }
+            }
             entryWorld = worlds.get(catalog.entry);
             for(var entry : worlds.entrySet()){
                 String id = entry.getKey();
@@ -98,6 +107,30 @@ public final class RoomServer implements NetListener{
             }
             for(var node : worlds.values()) node.barrier().get(10, TimeUnit.SECONDS);
             progress.flush();
+            var worker = Executors.newSingleThreadExecutor();
+            progress.open = request -> CompletableFuture.supplyAsync(() -> {
+                try{
+                    if(!running) throw new IOException("Room closing");
+                    for(var node : worlds.values()) if(request.key.equals(node.sectorKey())) throw new IOException("Already open");
+                    String saved = progress.standby.get(request.key);
+                    if((saved == null) != (request.schematic != null)) throw new IOException("Sector changed");
+                    String id = saved == null ? "sector-" + UUID.randomUUID().toString().substring(0, 8) : saved;
+                    if(catalog.files.containsKey(id) || worlds.containsKey(id) || Files.exists(root.resolve("data").resolve(id)))
+                        throw new IOException("Duplicate map " + id);
+                    WorldNode node = createWorld();
+                    node.configure(progress, owner, context);
+                    node.launching(request);
+                    node.start(root, id, root.resolve(id + ".msav"), Collections.unmodifiableMap(worlds), port).get(120, TimeUnit.SECONDS);
+                    node.barrier().get(10, TimeUnit.SECONDS);
+                    worlds.put(id, node);
+                    progress.mapOrder.add(id);
+                    progress.standby.remove(request.key);
+                    for(var world : worlds.values()) world.refreshMaps();
+                    return id;
+                }catch(Exception error){
+                    throw new CompletionException(error);
+                }
+            }, worker);
             server.setMulticast(multicastGroup, multicastPort);
             server.setDiscoveryHandler((address, handler) -> handler.respond(ByteBuffer.wrap(entryWorld.discovery())));
             server.addListener(this);
@@ -136,7 +169,10 @@ public final class RoomServer implements NetListener{
                     if(relay != null) relay.update();
                 }
             }finally{
+                running = false;
                 server.close();
+                worker.shutdown();
+                worker.awaitTermination(135, TimeUnit.SECONDS);
                 if(relay != null){
                     try{ relay.close(); }catch(Exception e){ e.printStackTrace(); }
                 }

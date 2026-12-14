@@ -13,6 +13,8 @@ public final class RoomTravel{
         request = handler;
     }
 
+    static void refresh(String[] worlds){ ids = worlds.clone(); }
+
     public static String[] destinations(){ return ids.clone(); }
 
     /** True means the request was queued. Destination login can still fail. */

@@ -13,6 +13,8 @@ import mindustry.game.EventType.*;
 import mindustry.gen.*;
 import mindustry.io.*;
 import mindustry.mod.*;
+import mindustry.type.ItemSeq;
+import mindustry.type.Sector;
 import mindustry.net.*;
 import mindustry.net.Packets.*;
 import mindustry.ui.*;
@@ -32,7 +34,66 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     private Fi directory, source, save;
     private String id, idle;
     private Map<String, WorldNode> worlds;
-    private boolean syncing;
+    private boolean syncing, opening;
+    private String[] ids;
+    private Launch launch;
+
+    public void launching(Launch request){ launch = request; }
+
+    public void refreshMaps(){
+        Core.app.post(() -> {
+            ids = progress.mapOrder.toArray(new String[0]);
+            RoomTravel.refresh(ids);
+            for(Peer peer : peers.values()) if(peer.hasConnected) sendMaps(peer);
+        });
+    }
+
+    private void sendMaps(Peer peer){
+        StringBuilder locations = new StringBuilder(peer.link.owner ? "2-owner" : "2");
+        for(String name : ids) locations.append('\n').append(worlds.get(name).sectorKey());
+        if(progress != null){
+            for(String key : progress.standby.keySet()) locations.append("\n+").append(key);
+            for(String key : progress.blocked) locations.append("\n-").append(key);
+        }
+        Call.clientPacketReliable(peer, "crystal-room", locations.toString());
+    }
+
+    private String[][] menuButtons(){
+        String[][] buttons = new String[ids.length + 1][1];
+        for(int i = 0; i < ids.length; i++){
+            buttons[i][0] = (ids[i].equals(id) ? "[accent]● " : "") + (i+1) + ". " + ids[i].replace("[", "[[");
+        }
+        buttons[ids.length][0] = "取消";
+        return buttons;
+    }
+
+    private void loadWorld(Fi file) throws Exception{
+        var meta = SaveIO.getMeta(file);
+        if(context != null && meta.mods != null){
+            for(String spec : meta.mods){
+                var mod = mods.getMod(spec.split(":", 2)[0]);
+                if(mod == null || !mod.enabled()){
+                    throw new IllegalStateException("缺少存档模组 " + spec);
+                }
+            }
+        }
+        Fi info = launch == null ? directory.child("sector.json") : file.parent().child("sector.json");
+        if(meta.rules.sector != null && info.exists()){
+            meta.rules.sector.info = JsonIO.read(mindustry.game.SectorInfo.class, info.readString());
+        }
+        if(meta.isMap()){
+            var map = MapIO.createMap(file, true);
+            logic.reset();
+            world.loadMap(map);
+            if(state.map != map) throw new IllegalArgumentException("Invalid map " + file);
+            state.rules = map.applyRules(Gamemode.survival);
+            logic.play();
+        }else{
+            SaveIO.load(file);
+            state.set(GameState.State.playing);
+        }
+    }
+
     private Progress progress;
     private volatile String sectorKey = "";
 
@@ -129,7 +190,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         bases.load();
         // Logic restores sector inventory from settings, which are empty on first import.
         Events.on(SaveLoadEvent.class, event -> {
-            if(!event.isMap && state.isCampaign() && !directory.child("sector.json").exists()){
+            if(!event.isMap && launch == null && state.isCampaign() && !directory.child("sector.json").exists()){
                 state.getSector().info.prepare(state.getSector());
             }
         });
@@ -144,29 +205,26 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Time.setDeltaProvider(() -> Math.min(Core.graphics.getDeltaTime() * 60f, maxDeltaServer));
         mods.eachClass(Mod::init);
         netServer.init();
-        String[] ids = worlds.keySet().toArray(new String[0]);
+        ids = (progress == null ? worlds.keySet() : progress.mapOrder).toArray(new String[0]);
         RoomTravel.install(ids, (player, target) -> {
             if(!(player.con instanceof Peer peer) || !peer.hasConnected || peer.link.closed ||
                peer.link.destination != null || id.equals(target) || !worlds.containsKey(target)) return false;
             peer.link.destination = target;
             return true;
         });
-        String[][] buttons = new String[ids.length + 1][1];
-        for(int i = 0; i < ids.length; i++){
-            buttons[i][0] = (ids[i].equals(id) ? "[accent]● " : "") + (i+1) + ". " + ids[i].replace("[", "[[");
-        }
-        buttons[ids.length][0] = "取消";
         int menu = Menus.registerMenu((p, option) -> {
             if(p.con instanceof Peer peer && peer.menuOpen){
                 peer.menuOpen = false;
-                if(option >= 0 && option < ids.length && !id.equals(ids[option])) RoomTravel.move(p, ids[option]);
+                if(option >= 0 && option < peer.menuSize && !id.equals(ids[option])) RoomTravel.move(p, ids[option]);
             }
         });
         Cons<Peer> showMaps = peer -> {
             if(!peer.hasConnected || peer.link.closed || peer.link.destination != null) return;
+            peer.menuSize = ids.length;
             peer.menuOpen = true;
-            Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[[") + "[]\n输入 /world 可再次打开", buttons);
+            Call.menu(peer, menu, "选择地图", "当前地图 [accent]" + id.replace("[", "[[") + "[]\n输入 /world 可再次打开", menuButtons());
         };
+        netServer.addPacketHandler("crystal-launch", this::openSector);
         netServer.addPacketHandler("crystal-room", (p, request) -> {
             if(!(p.con instanceof Peer peer) || !peer.hasConnected || request == null) return;
             if("menu".equals(request)){
@@ -269,9 +327,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Events.on(PlayerJoin.class, e -> {
             if(!(e.player.con instanceof Peer peer)) return;
             // Preserve the menu order, including empty entries for non-campaign maps.
-            StringBuilder locations = new StringBuilder(peer.link.owner ? "2-owner" : "2");
-            for(String name : ids) locations.append('\n').append(worlds.get(name).sectorKey());
-            Call.clientPacketReliable(peer, "crystal-room", locations.toString());
+            sendMaps(peer);
             if(state.isCampaign() && progress != null){
                 StringJoiner captures = new StringJoiner("\n");
                 for(var planet : content.planets()) for(var sector : planet.sectors){
@@ -289,32 +345,15 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             if(file == save && !RoomCatalog.valid(file) && RoomCatalog.valid(SaveIO.backupFileFor(file))){
                 file = SaveIO.backupFileFor(file);
             }
-            var meta = SaveIO.getMeta(file);
-            if(context != null && meta.mods != null){
-                for(String spec : meta.mods){
-                    var mod = mods.getMod(spec.split(":", 2)[0]);
-                    if(mod == null || !mod.enabled()){
-                        throw new IllegalStateException("缺少存档模组 " + spec);
-                    }
-                }
-            }
-            Fi info = directory.child("sector.json");
-            if(meta.rules.sector != null && info.exists()){
-                meta.rules.sector.info = JsonIO.read(mindustry.game.SectorInfo.class, info.readString());
-            }
-            if(meta.isMap()){
-                var map = MapIO.createMap(file, true);
-                logic.reset();
-                world.loadMap(map);
-                if(state.map != map) throw new IllegalArgumentException("Invalid map " + file);
-                state.rules = map.applyRules(Gamemode.survival);
-                logic.play();
+            if(launch != null && launch.schematic != null){
+                generateSector();
             }else{
-                SaveIO.load(file);
-                state.set(GameState.State.playing);
+                if(launch != null) file = source.sibling("standby").child(id).child("world.msav");
+                loadWorld(file);
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
             if(state.isCampaign()) sectorKey = state.getSector().planet.name + "/" + state.getSector().id;
+            if(launch != null && !launch.key.equals(sectorKey)) throw new IllegalArgumentException("Sector mismatch");
             net.host(port);
             if(progress != null && state.isCampaign()){
                 if((file == source || source.sibling("host-progress.txt").exists()) && unlocks.exists()){
@@ -356,6 +395,101 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         }
     }
 
+    private Schematic loadout(String name){
+        var all = arc.struct.Seq.with(mindustry.content.Loadouts.basicShard, mindustry.content.Loadouts.basicFoundation,
+            mindustry.content.Loadouts.basicNucleus, mindustry.content.Loadouts.basicBastion);
+        return all.find(s -> s.findCore().name.equals(name));
+    }
+
+    private void generateSector(){
+        int slash = launch.key.lastIndexOf('/');
+        var planet = content.planet(launch.key.substring(0, slash));
+        Sector to = planet.sectors.get(Integer.parseInt(launch.key.substring(slash + 1)));
+        var schematic = loadout(launch.schematic);
+        logic.reset();
+        universe.updateLoadout(schematic.findCore(), schematic);
+        universe.updateLaunchResources(JsonIO.read(ItemSeq.class, launch.cargo));
+        world.loadSector(to);
+        state.rules.sector = to;
+        to.info.origin = to.info.destination = planet.sectors.get(launch.origin);
+        to.info.attempts++;
+        Events.fire(new RulesLoadEvent(state.rules));
+        logic.play();
+        Events.fire(new SectorLaunchEvent(to));
+        Events.fire(Trigger.newGame);
+        state.set(GameState.State.playing);
+    }
+
+    private void openSector(Player player, String request){
+        if(!(player.con instanceof Peer peer) || !peer.hasConnected || peer.link.closed || peer.link.destination != null ||
+            progress == null || progress.open == null || !state.isCampaign() || player.team() != state.rules.defaultTeam ||
+            request == null || request.length() > 8192) return;
+        if(opening){
+            Call.infoToast(peer, "正在加载区块，请稍候", 3f);
+            return;
+        }
+        try{
+            Sector from = state.getSector();
+            String[] args = request.split(" ");
+            int slash = args[0].lastIndexOf('/');
+            if(slash < 1) return;
+            var planet = content.planet(args[0].substring(0, slash));
+            int index = Strings.parseInt(args[0].substring(slash + 1), -1);
+            if(planet == null || index < 0 || index >= planet.sectors.size) return;
+            Sector to = planet.sectors.get(index);
+            String key = RoomCampaign.key(to);
+            for(var entry : worlds.entrySet()) if(entry.getValue().sectorKey().equals(key)){
+                RoomTravel.move(player, entry.getKey());
+                return;
+            }
+            boolean existing = progress.standby.containsKey(key);
+            if(existing != (args.length == 1) || progress.blocked.contains(key) || (!existing && !RoomCampaign.canLaunch(to, s -> s.info.wasCaptured || s.isCaptured())))
+                throw new IllegalArgumentException();
+            ItemSeq cost = new ItemSeq(), cargo = new ItemSeq();
+            var core = state.rules.defaultTeam.core();
+            if(!existing){
+                Schematic scheme = loadout(args[1]);
+                if(scheme == null || scheme.findCore().size > RoomCampaign.core().size ||
+                    !to.allowLaunchSchematics() && scheme.findCore() != from.planet.defaultCore ||
+                    scheme.tiles.contains(t -> !t.block.supportsEnv(from.planet.defaultEnv) || !t.block.isOnPlanet(from.planet)))
+                    throw new IllegalArgumentException();
+                int limit = (int)(from.planet.launchCapacityMultiplier * scheme.findCore().itemCapacity);
+                if(!to.allowLaunchLoadout()){
+                    if(to.preset != null) for(var stack : to.preset.generator.map.rules().loadout){
+                        if(stack.item.isOnPlanet(from.planet)) cargo.add(stack);
+                    }
+                }else for(int i = 2; i < args.length; i += 2){
+                    var item = content.item(args[i]);
+                    int count = Strings.parseInt(args[i+1], -1);
+                    if(item == null || count <= 0 || count > limit || cargo.has(item) || !item.isOnPlanet(from.planet))
+                        throw new IllegalArgumentException();
+                    cargo.add(item, count);
+                }
+                cost.add(scheme.requirements());
+                cost.add(cargo);
+                if(!core.items.has(cost)) throw new IllegalArgumentException();
+            }
+            Launch task = new Launch(key, from.id, existing ? null : args[1], JsonIO.write(cargo));
+            var result = progress.open.apply(task);
+            opening = true;
+            if(!existing) core.items.remove(cost);
+            Call.infoToast(peer, "正在加载区块…", 3f);
+            result.whenComplete((target, error) -> Core.app.post(() -> {
+                opening = false;
+                if(error != null){
+                    if(!existing) core.items.add(cost);
+                    Log.err(error);
+                    if(!peer.link.closed) Call.infoToast(peer, "区块加载失败，已退回材料", 4f);
+                }else{
+                    autosave();
+                    if(player.con == peer) RoomTravel.move(player, target);
+                }
+            }));
+        }catch(RuntimeException invalid){
+            Call.infoToast(peer, "无法发射，请检查区块、核心和材料", 4f);
+        }
+    }
+
     private boolean objectiveMet(Objectives.Objective objective){
         if(objective instanceof Objectives.SectorComplete o) return o.preset.sector.info.wasCaptured || o.preset.sector.isCaptured();
         if(objective instanceof Objectives.OnSector o) return o.preset.sector == state.getSector() || o.preset.sector.info.wasCaptured;
@@ -379,6 +513,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             ByteBuffer data = NetworkIO.writeServerData();
             listing = Arrays.copyOf(data.array(), data.position());
             lastListing = Time.millis();
+            if(launch != null && !ready.isDone()) persist();
             ready.complete(null);
         }
         if(Time.timeSinceMillis(lastSave) >= 60000) autosave();
@@ -565,6 +700,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
 
     private final class Peer extends NetConnection{
         final Link link;
+        int menuSize;
         boolean menuOpen, transfer;
         Peer(Link link){ super(link.address); this.link = link; }
         public boolean isConnected(){ return !link.closed; }

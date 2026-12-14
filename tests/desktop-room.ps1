@@ -1,4 +1,4 @@
-param([int]$Port = 17992, [string]$GuestJar, [switch]$Campaign)
+param([int]$Port = 17992, [string]$GuestJar, [switch]$Campaign, [switch]$Launch, [switch]$HostLaunch, [switch]$Standby)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $jar = Join-Path $root 'work/desktop/build/libs/Mindustry.jar'
@@ -10,7 +10,9 @@ $clients = @()
 Push-Location $folder
 try {
     foreach ($map in 'caldera','canyon') { Copy-Item "$root/work/core/assets/maps/default/$map.msav" . }
-    if ($Campaign) {
+    if ($Launch -or $HostLaunch -or $Standby) {
+        Set-Content launch.txt $(if ($Standby) { 'standby' } elseif ($HostLaunch) { 'host' } else { 'guest' })
+    } elseif ($Campaign) {
         Copy-Item caldera.msav basin.msav
         $server = Join-Path $root 'work/server/build/libs/server-release.jar'
         javac -cp $server -d . "$root/tests/CampaignFixture.java"
@@ -36,7 +38,7 @@ try {
         if (!$client.process.WaitForExit(90000)) { throw "Timeout $($client.role)" }
         if ($client.process.ExitCode) { throw "Failed $($client.role)" }
     }
-    $markers = if ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed','partial','completed','solo-restored','guest-isolated','room-resumed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
+    $markers = if ($Launch -or $HostLaunch -or $Standby) { 'host-ready','guest-ready','planet',$(if ($Standby) { 'existing' } else { 'loadout' }),'launched','stayed','followed','solo-restored','guest-isolated','room-resumed' } elseif ($Campaign) { 'host-ready','guest-ready','planet','guest-moved','host-stayed','partial','completed','solo-restored','guest-isolated','room-resumed' } else { 'host-ready','guest-ready','host-moved','guest-stayed','guest-moved' }
     foreach ($marker in $markers){
         Write-Output "$marker $(Get-Content sync/$marker)"
     }

@@ -180,12 +180,58 @@ final class RoomSaves{
                 useRoom = null;
             }
             for(var b : bindings) b.prepare();
+            stageBases();
             start.run();
         }catch(Exception e){ ui.showException(e); }
     }
 
+    // Snapshot other single-player bases without starting an extra simulation for each.
+    final Map<String, String> original = new HashMap<>();
+
+    void stageBases() throws IOException{
+        Set<Sector> occupied = new HashSet<>();
+        StringBuilder list = new StringBuilder();
+        for(var entry : catalog.files.entrySet()){
+            if(!catalog.disabled.contains(entry.getKey())) continue;
+            Fi file = root.child("data").child(entry.getKey()).child("world.msav");
+            if(!file.exists()) file = entry.getValue();
+            Sector sector = SaveIO.getMeta(file).rules.sector;
+            if(sector != null){
+                occupied.add(sector);
+                list.append(RoomCampaign.key(sector)).append('\n');
+            }
+        }
+        for(var b : bindings) occupied.add(b.sector);
+        for(var planet : content.planets()){
+            if(!bindings.stream().anyMatch(b -> b.sector != null && b.sector.planet == planet)) continue;
+            for(var sector : planet.sectors){
+                if(occupied.contains(sector) || sector.save == null) continue;
+                String key = RoomCampaign.key(sector);
+                String id = "sector-" + planet.id + "-" + sector.id;
+                if(!sector.hasBase() || catalog.files.containsKey(id)){
+                    list.append(key).append('\n');
+                    continue;
+                }
+                Fi dir = root.child("standby").child(id);
+                replace(sector.save.file, dir.child("world.msav"));
+                dir.child("sector.json").writeString(JsonIO.write(sector.info));
+                original.put(key, stamp(sector.save.file));
+                list.append(key).append('\t').append(id).append('\n');
+            }
+        }
+        root.child("standby.txt").writeString(list.toString());
+    }
+
     void finish(){
         try{
+            for(var entry : new RoomCatalog(root).files.entrySet()){
+                String id = entry.getKey();
+                if(catalog.files.containsKey(id) || !id.startsWith("sector-")) continue;
+                Binding b = new Binding(id, entry.getValue());
+                if(b.sector == null) continue;
+                b.before = original.getOrDefault(RoomCampaign.key(b.sector), "");
+                bindings.add(b);
+            }
             for(var b : bindings) b.finish();
             mergeCampaign();
             Core.settings.forceSave();

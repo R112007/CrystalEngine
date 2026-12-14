@@ -31,6 +31,17 @@ public interface WorldNode{
         }
     }
 
+    final class Launch{
+        public final String key, schematic, cargo;
+        public final int origin;
+        public Launch(String key, int origin, String schematic, String cargo){
+            this.key = key;
+            this.origin = origin;
+            this.schematic = schematic;
+            this.cargo = cargo;
+        }
+    }
+
     /** Append-only achievements. Joining the room and publishing use the same lock
      * so that a concurrent unlock cannot slip between replay and subscription. */
     final class Progress{
@@ -39,6 +50,10 @@ public interface WorldNode{
         private final java.util.Map<String, Integer> paid = new java.util.TreeMap<>();
         private final Path file;
         private boolean dirty;
+        public final java.util.List<String> mapOrder = new java.util.concurrent.CopyOnWriteArrayList<>();
+        public final java.util.Map<String, String> standby = new ConcurrentHashMap<>();
+        public final java.util.Set<String> blocked = ConcurrentHashMap.newKeySet();
+        public java.util.function.Function<Launch, CompletableFuture<String>> open;
 
         public Progress(Path root) throws java.io.IOException{
             file = root.resolve("data/campaign.txt");
@@ -115,6 +130,8 @@ public interface WorldNode{
 
     /** Immutable campaign location published after loading, empty for custom maps. */
     String sectorKey();
+    void launching(Launch launch);
+    void refreshMaps();
     void configure(Progress progress, String owner, Object context);
     CompletableFuture<Void> start(Path root, String id, Path source, java.util.Map<String, WorldNode> worlds, int port);
     CompletableFuture<Void> barrier();
