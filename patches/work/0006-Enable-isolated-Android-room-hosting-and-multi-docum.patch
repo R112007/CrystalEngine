@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Mon, 14 Dec 2026 19:29:17 +0800
+Subject: [PATCH 6/6] Enable isolated Android room hosting and multi-document
+ selection
+
+---
+ android/AndroidManifest.xml                        | 1 +
+ android/build.gradle                               | 3 ++-
+ android/proguard-rules.pro                         | 3 ++-
+ android/src/mindustry/android/AndroidLauncher.java | 3 ++-
+ core/src/mindustry/ui/dialogs/HostDialog.java      | 2 +-
+ 5 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/android/AndroidManifest.xml b/android/AndroidManifest.xml
+index 874faea21a51e0c1ba74a706314915a2248775a3..cc79859a6d916eab6c4969ff5cc6bbcc33f6cadb 100644
+--- a/android/AndroidManifest.xml
++++ b/android/AndroidManifest.xml
+@@ -20,6 +20,7 @@
+             android:fullBackupContent="@xml/backup_rules"
+             android:largeHeap="true">
+         <meta-data android:name="android.max_aspect" android:value="2.1"/>
++        <service android:name="crystalengine.RoomService" android:exported="false" android:process=":room"/>
+         <activity
+                 android:name="mindustry.android.AndroidLauncher"
+                 android:label="@string/app_name"
+diff --git a/android/build.gradle b/android/build.gradle
+index a0b7ec23e91be2ece7337019818200267ef9f95a..a3bbaf1b099c45459216d0f29c788bdcd8036f3d 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -34,7 +34,7 @@ android{
+     sourceSets{
+         main{
+             manifest.srcFile 'AndroidManifest.xml'
+-            java.srcDirs = ['src']
++            java.srcDirs = ['src', '../../room', '../../android']
+             aidl.srcDirs = ['src']
+             renderscript.srcDirs = ['src']
+             res.srcDirs = ['res']
+@@ -124,6 +124,7 @@ dependencies{
+     implementation project(":core")
+ 
+     implementation arcModule("backends:backend-android")
++    implementation arcModule("backends:backend-headless")
+     implementation 'com.jakewharton.android.repackaged:dalvik-dx:9.0.0_r3'
+ 
+     if(!localArc){
+diff --git a/android/proguard-rules.pro b/android/proguard-rules.pro
+index 532c10ea01dbacc5632c8a68f97885e1b1454089..9479b02e8f533fc80ae6ec0420f48c90f2ddc3b0 100644
+--- a/android/proguard-rules.pro
++++ b/android/proguard-rules.pro
+@@ -1,4 +1,5 @@
+ -dontobfuscate
++-keep class crystalengine.** { *; }
+ 
+ -keep class mindustry.** { *; }
+ -keep class arc.** { *; }
+@@ -10,4 +11,4 @@
+ 
+ -dontwarn javax.naming.**
+ 
+-#-printusage out.txt
+\ No newline at end of file
++#-printusage out.txt
+diff --git a/android/src/mindustry/android/AndroidLauncher.java b/android/src/mindustry/android/AndroidLauncher.java
+index cceb0e914835e1a7944acb40f4350a02ed78b39e..aecc08c3b5d4ca7fa94f0ab92daa5a2f9e55bc9c 100644
+--- a/android/src/mindustry/android/AndroidLauncher.java
++++ b/android/src/mindustry/android/AndroidLauncher.java
+@@ -51,6 +51,7 @@ public class AndroidLauncher extends AndroidApplication{
+         });
+ 
+         super.onCreate(savedInstanceState);
++        if(VERSION.SDK_INT >= 33) crystalengine.RoomHost.mobile = new crystalengine.MobileRooms(getApplicationContext());
+         if(doubleScaleTablets && isTablet(this)){
+             Scl.setAddition(0.5f);
+         }
+@@ -141,7 +142,7 @@ public class AndroidLauncher extends AndroidApplication{
+                         }
+ 
+                         addResultListener(i -> startActivityForResult(intent, i), (code, in) -> {
+-                            if(code == Activity.RESULT_OK && in != null && in.getData() != null){
++                            if(code == Activity.RESULT_OK && in != null && (in.getData() != null || in.getClipData() != null)){
+                                 Uri[] uris;
+                                 if(in.getClipData() != null){
+                                     uris = new Uri[in.getClipData().getItemCount()];
+diff --git a/core/src/mindustry/ui/dialogs/HostDialog.java b/core/src/mindustry/ui/dialogs/HostDialog.java
+index 9f22b62a4eb623cdee03575f878ae65e87e90372..2d92faed47851efba41e764e95f59e3f76a3ee3e 100644
+--- a/core/src/mindustry/ui/dialogs/HostDialog.java
++++ b/core/src/mindustry/ui/dialogs/HostDialog.java
+@@ -78,7 +78,7 @@ public class HostDialog extends BaseDialog{
+             cont.add().size(65f, 70f).padLeft(6f);
+         }
+ 
+-        if(Core.app.isDesktop()){
++        if(Core.app.isDesktop() || crystalengine.RoomHost.mobile != null){
+             cont.row();
+             cont.button("多地图联机", () -> crystalengine.RoomHost.show(this))
+                 .colspan(3).width(w).height(60f).padTop(8f).disabled(b -> !portField[0].isValid());

@@ -22,11 +22,14 @@ public class RoomTest implements NetListener, AutoCloseable{
     ByteArrayOutputStream bytes;
     int remaining;
 
-    RoomTest(String name) throws Exception{
+    RoomTest(String name) throws Exception{ this(name, null); }
+
+    RoomTest(String name, java.nio.ByteBuffer invitation) throws Exception{
         owner = managed && name.equals("first");
         client.addListener(this);
         client.start();
         client.connect(5000, "127.0.0.1", port, port);
+        if(invitation != null) client.sendTCP(invitation);
         ConnectPacket hello = new ConnectPacket();
         hello.name = name;
         hello.locale = "zh_CN";
@@ -110,7 +113,7 @@ public class RoomTest implements NetListener, AutoCloseable{
             a.move("missing");
             a.move("");
             var menu = a.menus.poll(5, TimeUnit.SECONDS);
-            check(menu != null && menu.options.length == 4 && menu.options[2][0].endsWith("峡谷 测试"));
+            check(menu != null && menu.options.length == 5 && menu.options[2][0].endsWith("峡谷 测试"));
             var choice = new MenuChooseCallPacket();
             choice.menuId = menu.menuId;
             choice.option = 2;
@@ -136,6 +139,8 @@ public class RoomTest implements NetListener, AutoCloseable{
             check(canyon.equals(b.load()));
             a.move("2");
             check(main.equals(a.load()) && a.resets == 2 && b.resets == 1);
+            a.command("/research conveyor");
+            a.command("/research conveyor");
             a.command("/ship 3 copper 1");
             b.move("basin");
             String third = b.load();

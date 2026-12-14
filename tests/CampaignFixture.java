@@ -22,12 +22,39 @@ public class CampaignFixture{
                         state.wave = 7;
                         state.rules.defaultTeam.core().items.set(Items.copper, 321);
                         SaveIO.save(new Fi("campaign7.msav"));
+                        logic.reset();
+                        world.loadSector(SectorPresets.frozenForest.sector);
+                        logic.play();
+                        state.wave = 4;
+                        state.rules.defaultTeam.core().items.set(Items.copper, 75);
+                        SaveIO.save(new Fi("追加.msav"));
+                        for(String id : new String[]{"campaign7", "追加"}){
+                            var settings = new arc.Settings();
+                            settings.setDataDirectory(new Fi("data/" + id));
+                            settings.load();
+                            settings.put("copper-unlocked", true);
+                            settings.put((id.equals("campaign7") ? "meltdown" : "spectre") + "-unlocked", true);
+                            settings.forceSave();
+                        }
+                        Files.writeString(Path.of("captured.txt"), "capture\tserpulo\t20\n");
                     }else{
                         SaveIO.load(new Fi("data/campaign7/world.msav"));
-                        if(!state.isCampaign() || state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != (args[1].equals("1") ? 321 : 320)){
+                        if(!state.isCampaign() || state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != (args[1].equals("1") ? 321 : 315)){
                             throw new AssertionError("Campaign inventory or wave changed");
                         }
                         System.out.println("CAMPAIGN_OK tick=" + state.tick);
+                        logic.reset();
+                        SaveIO.load(new Fi("data/追加/world.msav"));
+                        if(!state.isCampaign() || state.wave != 4 || state.rules.defaultTeam.core().items.get(Items.copper) != 75)
+                            throw new AssertionError("Second sector changed");
+                        for(String id : new String[]{"campaign7", "追加"}){
+                            var settings = new arc.Settings();
+                            settings.setDataDirectory(new Fi("data/" + id));
+                            settings.load();
+                            if(!settings.getBool("foreshadow-unlocked") || settings.getBool("conveyor-unlocked") != args[1].equals("2") || !settings.getBool("meltdown-unlocked") || !settings.getBool("spectre-unlocked") ||
+                                !settings.has("serpulo-s-20-info")) throw new AssertionError("Progress missing in " + id);
+                        }
+                        System.out.println("CAMPAIGN_MERGE_OK");
                         logic.reset();
                         SaveIO.load(new Fi("data/峡谷 测试/world.msav"));
                         int count = state.rules.defaultTeam.core().items.get(Items.copper);

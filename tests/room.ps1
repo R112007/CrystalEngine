@@ -16,10 +16,13 @@ Push-Location $folder
 try {
     javac -cp $jar -d . "$root/tests/RoomTest.java" "$root/tests/CampaignFixture.java"
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
+    Set-Content -Encoding utf8NoBOM "unlocked.txt" "block`tforeshadow"
     java -cp ".;$jar" CampaignFixture create
     if ($LASTEXITCODE) { throw 'Campaign creation failed' }
     foreach ($round in 1,2) {
         if ($round -eq 2) {
+            Remove-Item -LiteralPath "$folder/captured.txt","$folder/unlocked.txt"
+            if (!(Select-String -Path "$folder/data/campaign.txt" -Pattern "capture\s+serpulo\s+20")) { throw 'Missing capture' }
             # Recover an old room without its seed and with only a backup left.
             Remove-Item -LiteralPath "$folder/峡谷 测试.MSAV"
             Move-Item -LiteralPath "$folder/data/峡谷 测试/world.msav" -Destination "$folder/data/峡谷 测试/world.msav-backup.msav" -Force
@@ -55,7 +58,7 @@ try {
         }
         java -cp ".;$jar" CampaignFixture verify $round
         if ($LASTEXITCODE) { throw 'Campaign verification failed' }
-        foreach ($id in 'campaign7','basin','峡谷 测试') {
+        foreach ($id in 'campaign7','basin','峡谷 测试','追加') {
             if (!(Test-Path "data/$id/world.msav")) { throw "Missing save for $id" }
         }
     }

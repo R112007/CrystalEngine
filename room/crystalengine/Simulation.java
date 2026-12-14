@@ -33,6 +33,15 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     private String id, idle;
     private Map<String, WorldNode> worlds;
     private boolean syncing;
+    private Progress progress;
+    private String secret;
+    private Object context;
+
+    public void configure(Progress progress, String owner, Object context){
+        this.progress = progress;
+        this.secret = owner;
+        this.context = context;
+    }
     private long lastIdle;
     private int port;
     private long lastSave, lastListing;
@@ -56,7 +65,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             public arc.struct.Seq<Fi> getWorkshopContent(Class<? extends mindustry.type.Publishable> type){
                 var files = new arc.struct.Seq<Fi>();
                 Fi list = source.sibling("content-mods.txt");
-                if(type == Mods.LoadedMod.class && System.getenv("CRYSTAL_OWNER") != null && list.exists()){
+                if(type == Mods.LoadedMod.class && secret != null && list.exists()){
                     for(String path : list.readString().split("\\R")) if(!path.isEmpty()) files.add(new Fi(path));
                 }
                 return files;
@@ -73,6 +82,11 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     }
 
     public void init(){
+        if(context != null){
+            try{
+                Core.files = (arc.Files)Class.forName("crystalengine.RoomFiles").getConstructor(Object.class).newInstance(context);
+            }catch(Exception e){ throw new IllegalStateException(e); }
+        }
         Core.settings.setDataDirectory(directory);
         loadLocales = false;
         headless = true;
@@ -80,7 +94,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Core.settings.put("port", port);
         Fi unlocks = source.sibling("unlocked.txt");
         if(!save.exists() && !SaveIO.backupFileFor(save).exists() && unlocks.exists()){
-            for(String name : unlocks.readString().split("\\R")) Core.settings.put(name + "-unlocked", true);
+            for(String name : unlocks.readString().split("\\R")){
+                if(!name.isEmpty() && !name.contains("\t")) Core.settings.put(name + "-unlocked", true);
+            }
         }
         Vars.init();
         UI.loadColors();
@@ -143,6 +159,41 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             String line = "[accent][[" + id.replace("[", "[[") + "][] " + netServer.chatFormatter.format(p, message);
             worlds.values().forEach(w -> w.broadcast(line));
         });
+        netServer.clientCommands.<Player>register("research", "<name...>", "Research using this sector's core.", (args, p) -> {
+            if(!(p.con instanceof Peer peer) || !peer.link.owner || !state.isCampaign() || progress == null){
+                p.sendMessage("[scarlet]仅战役房主可以研究。");
+                return;
+            }
+            var root = state.getSector().planet.techTree;
+            var node = mindustry.content.TechTree.all.find(n -> root != null && n.rootNode == root && n.content.name.equals(args[0]));
+            var core = state.rules.defaultTeam.core();
+            if(node == null || core == null || p.team() != state.rules.defaultTeam){
+                p.sendMessage("[scarlet]请检查科技内部名称、当前星球和队伍。");
+                return;
+            }
+            if(node.content.unlocked() || node.parent == null || !node.parent.content.unlocked() ||
+                node.objectives.contains(o -> !objectiveMet(o))){
+                p.sendMessage("[scarlet]已研究或未满足前置条件。");
+                return;
+            }
+            var cost = mindustry.type.ItemStack.copy(node.requirements);
+            for(int i = 0; i < cost.length; i++){
+                cost[i].amount = Math.max(0, cost[i].amount - node.finishedRequirements[i].amount);
+                if(core.items.get(cost[i].item) < cost[i].amount){
+                    p.sendMessage("[scarlet]本图核心不足，需要 " + cost[i].item.name + " " + cost[i].amount);
+                    return;
+                }
+            }
+            String key = "unlock\t" + node.content.getContentType().name() + "\t" + node.content.name;
+            synchronized(progress){
+                if(progress.contains(key)) return;
+                core.items.remove(cost);
+                for(int i = 0; i < cost.length; i++) node.finishedRequirements[i].amount += cost[i].amount;
+                node.save();
+                node.content.unlock();
+            }
+            p.sendMessage("[green]已研究 " + node.content.name);
+        });
         netServer.clientCommands.<Player>register("ship", "<number> <item> <amount>", "Transfer core inventory.", (args, p) -> {
             int n = Strings.parseInt(args[0], -1), amount = Strings.parseInt(args[2], -1);
             var item = content.item(args[1]);
@@ -190,14 +241,36 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
             net.host(port);
-            Events.on(UnlockEvent.class, e -> {
-                if(!syncing && state.isCampaign() && e.content.techNode != null){
-                    for(var w : worlds.values()) if(w != this) w.unlock(e.content.getContentType().name(), e.content.name);
+            if(progress != null && state.isCampaign()){
+                if(file == source && unlocks.exists()){
+                    for(String line : unlocks.readString().split("\\R")){
+                        if(line.contains("\t")) progress.add("unlock\t" + line);
+                    }
                 }
-            });
-            Events.on(SectorCaptureEvent.class, e -> {
-                for(var w : worlds.values()) if(w != this) w.capture(e.sector.planet.name, e.sector.id);
-            });
+                for(var item : state.rules.researched){
+                    if(item != null && item.techNode != null)
+                        progress.add("unlock\t" + item.getContentType().name() + "\t" + item.name);
+                }
+                for(ContentType type : ContentType.all){
+                    for(Content item : content.getBy(type)){
+                        if(item instanceof UnlockableContent u && u.techNode != null && u.unlocked() && !u.alwaysUnlocked){
+                            progress.add("unlock\t" + type.name() + "\t" + u.name);
+                        }
+                    }
+                }
+                for(var planet : content.planets()){
+                    for(var sector : planet.sectors){
+                        if(sector.info.wasCaptured || sector.isCaptured()) progress.add("capture\t" + planet.name + "\t" + sector.id);
+                    }
+                }
+                Events.on(UnlockEvent.class, e -> {
+                    if(!syncing && e.content.techNode != null)
+                        progress.add("unlock\t" + e.content.getContentType().name() + "\t" + e.content.name);
+                });
+                Events.on(SectorCaptureEvent.class, e ->
+                    progress.add("capture\t" + e.sector.planet.name + "\t" + e.sector.id));
+                progress.subscribe(this);
+            }
             Events.on(PlayerBanEvent.class, e -> shareBan(e.uuid, false, true));
             Events.on(PlayerUnbanEvent.class, e -> shareBan(e.uuid, false, false));
             Events.on(PlayerIpBanEvent.class, e -> shareBan(e.ip, true, true));
@@ -206,6 +279,13 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         }catch(Exception ex){
             throw new IllegalStateException(id, ex);
         }
+    }
+
+    private boolean objectiveMet(Objectives.Objective objective){
+        if(objective instanceof Objectives.SectorComplete o) return o.preset.sector.info.wasCaptured || o.preset.sector.isCaptured();
+        if(objective instanceof Objectives.OnSector o) return o.preset.sector == state.getSector() || o.preset.sector.info.wasCaptured;
+        if(objective instanceof Objectives.OnPlanet o) return o.planet == state.getSector().planet || o.planet.sectors.contains(s -> s.info.wasCaptured);
+        return objective.complete();
     }
 
     public void update(){
@@ -242,22 +322,24 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     }
 
     public void unlock(String type, String name){
-        if(!ready.isDone()) return;
         Core.app.post(() -> {
             if(!state.isCampaign()) return;
             syncing = true;
             try{
-                if(content.getByName(ContentType.valueOf(type), name) instanceof UnlockableContent u) u.unlock();
+                Content item = content.getByName(ContentType.valueOf(type), name);
+                if(item instanceof UnlockableContent u && u.techNode != null) u.unlock();
+            }catch(IllegalArgumentException ignored){
+                // A newer engine may have recorded a content type unknown to this version.
             }finally{ syncing = false; }
         });
     }
 
     public void capture(String planet, int sector){
-        if(!ready.isDone()) return;
         Core.app.post(() -> {
             var target = content.planet(planet);
             if(target == null || !state.isCampaign() || sector < 0 || sector >= target.sectors.size) return;
             var captured = target.sectors.get(sector);
+            if(captured.info.wasCaptured) return;
             captured.info.wasCaptured = true;
             captured.saveInfo();
         });
@@ -347,7 +429,6 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 if(transfer) Call.worldDataBegin(peer);
                 Packet packet = (Packet)codec.read(ByteBuffer.wrap(handshake));
                 if(!(packet instanceof ConnectPacket login)) throw new IllegalArgumentException("Expected ConnectPacket");
-                String secret = System.getenv("CRYSTAL_OWNER");
                 link.owner = secret != null && link.address.equals("127.0.0.1") && secret.equals(login.usid);
                 net.handleServerReceived(peer, packet);
                 if(peer.player == null || peer.kicked) link.closed = true;

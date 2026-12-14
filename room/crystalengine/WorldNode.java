@@ -6,7 +6,16 @@ import java.util.concurrent.atomic.*;
 
 /** Only JDK values cross the class loader boundary. Each visit has a fresh link. */
 public interface WorldNode{
-    record Frame(byte[] data, boolean reliable){}
+    final class Frame{
+        private final byte[] data;
+        private final boolean reliable;
+        public Frame(byte[] data, boolean reliable){
+            this.data = data;
+            this.reliable = reliable;
+        }
+        public byte[] data(){ return data; }
+        public boolean reliable(){ return reliable; }
+    }
 
     final class Link{
         public final String address;
@@ -22,6 +31,53 @@ public interface WorldNode{
         }
     }
 
+    /** Append-only achievements. Joining the room and publishing use the same lock
+     * so that a concurrent unlock cannot slip between replay and subscription. */
+    final class Progress{
+        private final java.util.Set<String> keys = new java.util.TreeSet<>();
+        private final java.util.List<WorldNode> listeners = new java.util.ArrayList<>();
+        private final Path file;
+        private boolean dirty;
+
+        public Progress(Path root) throws java.io.IOException{
+            file = root.resolve("data/campaign.txt");
+            if(Files.exists(file)) keys.addAll(Files.readAllLines(file));
+            Path captures = root.resolve("captured.txt");
+            if(Files.exists(captures)) dirty = keys.addAll(Files.readAllLines(captures));
+        }
+
+        public synchronized boolean contains(String key){ return keys.contains(key); }
+
+        public synchronized void add(String key){
+            if(!keys.add(key)) return;
+            dirty = true;
+            for(var node : listeners) apply(node, key);
+        }
+
+        public synchronized void subscribe(WorldNode node){
+            for(String key : keys) apply(node, key);
+            listeners.add(node);
+        }
+
+        private void apply(WorldNode node, String key){
+            String[] parts = key.split("\\t", 3);
+            if(parts.length != 3) return;
+            if(parts[0].equals("capture")){
+                try{ node.capture(parts[1], Integer.parseInt(parts[2])); }
+                catch(NumberFormatException ignored){}
+            }else if(parts[0].equals("unlock")) node.unlock(parts[1], parts[2]);
+        }
+
+        public synchronized void flush() throws java.io.IOException{
+            if(!dirty) return;
+            Path temp = file.resolveSibling("campaign.tmp");
+            Files.write(temp, keys);
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            dirty = false;
+        }
+    }
+
+    void configure(Progress progress, String owner, Object context);
     CompletableFuture<Void> start(Path root, String id, Path source, java.util.Map<String, WorldNode> worlds, int port);
     CompletableFuture<Void> barrier();
     void unlock(String type, String name);

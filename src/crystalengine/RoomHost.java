@@ -12,13 +12,19 @@ import java.io.*;
 import java.util.*;
 import static mindustry.Vars.*;
 
-/** Desktop host is a normal client, so moving it never unloads a world. */
+/** The host is a normal client, so moving it never unloads a world. */
 public final class RoomHost{
+    public interface MobileLauncher{
+        void start(Fi root, int port, String secret, Runnable ready, java.util.function.Consumer<String> finished);
+        void stop();
+    }
+    public static MobileLauncher mobile;
+    private static boolean hosting;
     private static volatile Process child;
     private static String ticket, endpoint;
 
     public static String login(String address, String original){
-        if(ticket == null || !address.endsWith("/" + endpoint) || child == null || !child.isAlive()) return original;
+        if(ticket == null || !address.endsWith("/" + endpoint) || (!hosting && (child == null || !child.isAlive()))) return original;
         String value = ticket;
         ticket = null;
         return value;
@@ -38,7 +44,9 @@ public final class RoomHost{
         }
         BaseDialog dialog = new BaseDialog("多地图联机");
         dialog.addCloseButton();
-        dialog.cont.add("勾选同时运行的存档，点击「设为入口」选择出生地图。进入后输入 /world 切换。原存档保持不变。").wrap().width(530f).row();
+        Table body = mobile == null ? dialog.cont : new Table();
+        if(mobile != null) dialog.cont.pane(body).grow();
+        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。进入后输入 /world 切换。原存档保持不变。").wrap().width(530f).row();
         Table list = new Table();
         Set<String> reserved = new TreeSet<>(OS.isWindows ? String.CASE_INSENSITIVE_ORDER : Comparator.<String>naturalOrder());
         reserved.addAll(catalog.files.keySet());
@@ -63,9 +71,9 @@ public final class RoomHost{
             }
         };
         refresh.run();
-        dialog.cont.pane(list).size(550f, 245f).row();
+        body.pane(list).size(550f, 245f).row();
         java.util.function.BiConsumer<String, Fi> add = (label, file) -> {
-            if(file != null && (!RoomCatalog.valid(file) || !SaveIO.isSaveValid(file))){ ui.showInfo("无效存档 " + file.name()); return; }
+            if(file != null && ((mobile == null && !RoomCatalog.valid(file)) || !SaveIO.isSaveValid(file))){ ui.showInfo("无效存档 " + file.name()); return; }
             String base = label.replaceAll("[^\\p{L}\\p{N} _,-]", "_").trim();
             if(base.isEmpty()) base = "存档";
             String name = base;
@@ -77,7 +85,7 @@ public final class RoomHost{
             if(catalog.entry == null) catalog.entry = name;
             refresh.run();
         };
-        dialog.cont.table(t -> {
+        body.table(t -> {
             t.button("当前地图", () -> add.accept(current, null)).size(150f, 52f);
             t.button("选择存档", () -> {
                 BaseDialog saves = new BaseDialog("选择存档");
@@ -97,12 +105,23 @@ public final class RoomHost{
                 for(Fi f : files) add.accept(f.nameWithoutExtension(), f);
             })).size(185f, 52f);
         }).row();
-        dialog.cont.button("打开房间目录", () -> Core.app.openFolder(root.absolutePath())).size(300f, 52f).row();
-        dialog.cont.button("启动房间", () -> {
+        if(mobile == null) body.button("打开房间目录", () -> Core.app.openFolder(root.absolutePath())).size(300f, 52f).row();
+        var claj = mods.getMod("claj");
+        var relay = new arc.scene.ui.TextField("");
+        if(mobile == null && claj != null && claj.enabled()){
+            relay.setMessageText("可选 CLaJ 中继地址 host:port，留空仅直连");
+            body.add(relay).size(530f, 48f).row();
+        }
+        dialog.buttons.button("启动房间", () -> {
             if(player.name.trim().isEmpty()){ ui.showInfo("@noname"); return; }
-            if(child != null && child.isAlive()){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
+            if(hosting || (child != null && child.isAlive())){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
             if(catalog.entry == null){ ui.showInfo("请至少选择一个存档。"); return; }
             try{
+                StringBuilder paths = new StringBuilder();
+                mods.eachEnabled(mod -> {
+                    if(!mod.meta.hidden) paths.append(mod.file.absolutePath()).append('\n');
+                });
+                if(mobile != null && paths.length() > 0) throw new IOException("安卓多地图开房暂不支持内容模组。");
                 for(var item : imports.entrySet()){
                     if(catalog.disabled.contains(item.getKey())) continue;
                     Fi dest = root.child(item.getKey() + ".msav");
@@ -114,24 +133,54 @@ public final class RoomHost{
                 StringBuilder unlocked = new StringBuilder();
                 for(ContentType type : ContentType.all){
                     for(Content item : content.getBy(type)){
-                        if(item instanceof UnlockableContent u && u.unlocked()) unlocked.append(u.name).append('\n');
+                        if(item instanceof UnlockableContent u && u.unlocked() && !u.alwaysUnlocked)
+                            unlocked.append(type.name()).append('\t').append(u.name).append('\n');
                     }
                 }
                 root.child("unlocked.txt").writeString(unlocked.toString());
-                StringBuilder paths = new StringBuilder();
-                mods.eachEnabled(mod -> {
-                    if(!mod.meta.hidden) paths.append(mod.file.absolutePath()).append('\n');
-                });
+                StringBuilder captured = new StringBuilder();
+                for(var planet : content.planets()){
+                    for(var sector : planet.sectors){
+                        if(sector.info.wasCaptured || sector.isCaptured())
+                            captured.append("capture\t").append(planet.name).append('\t').append(sector.id).append('\n');
+                    }
+                }
+                root.child("captured.txt").writeString(captured.toString());
                 root.child("content-mods.txt").writeString(paths.toString());
-                launch(root, Core.settings.getInt("port", port));
+                launch(root, Core.settings.getInt("port", port), relay.getText().trim());
                 dialog.hide();
                 host.hide();
             }catch(Exception e){ ui.showException(e); }
-        }).size(300f, 56f).padTop(8f);
+        }).size(210f, 58f);
         dialog.show();
     }
 
-    private static void launch(Fi root, int listenPort) throws Exception{
+    private static void launch(Fi root, int listenPort, String relay) throws Exception{
+        if(mobile != null){
+            String key = UUID.randomUUID().toString();
+            mobile.start(root, listenPort, key, () -> {
+                if(!hosting) return;
+                endpoint = "127.0.0.1:" + listenPort;
+                ticket = key;
+                ui.loadfrag.hide();
+                ui.join.connect("127.0.0.1", listenPort);
+            }, error -> {
+                hosting = false;
+                ticket = null;
+                if(error != null){
+                    ui.loadfrag.hide();
+                    ui.showInfo(error);
+                }
+            });
+            hosting = true;
+            ui.loadfrag.show("@hosting");
+            ui.loadfrag.setButton(() -> {
+                mobile.stop();
+                hosting = false;
+                ui.loadfrag.hide();
+            });
+            return;
+        }
         File java = new File(System.getProperty("java.home"), OS.isWindows ? "bin/java.exe" : "bin/java");
         StringJoiner cp = new StringJoiner(File.pathSeparator);
         for(String path : System.getProperty("java.class.path").split(File.pathSeparator)){
@@ -143,6 +192,13 @@ public final class RoomHost{
         builder.directory(root.file()).redirectErrorStream(true);
         String secret = UUID.randomUUID().toString();
         builder.environment().put("CRYSTAL_OWNER", secret);
+        builder.environment().remove("CRYSTAL_CLAJ");
+        if(!relay.isEmpty()){
+            var claj = mods.getMod("claj");
+            builder.environment().put("CRYSTAL_CLAJ", relay);
+            builder.environment().put("CRYSTAL_CLAJ_JAR", claj.file.absolutePath());
+            builder.environment().put("CRYSTAL_CLAJ_VERSION", claj.meta.version);
+        }
         Process process = builder.start();
         child = process;
         ui.loadfrag.show("@hosting");
@@ -159,6 +215,19 @@ public final class RoomHost{
                 var log = new PrintWriter(root.child("room.log").file(), "UTF-8")){
                 String line;
                 while((line = reader.readLine()) != null){
+                    if(line.startsWith("CRYSTAL_CLAJ claj://")){
+                        String link = line.substring("CRYSTAL_CLAJ ".length());
+                        Core.app.post(() -> {
+                            if(child == process && process.isAlive())
+                                ui.showConfirm("CLaJ", link + "\n复制邀请链接？", () -> Core.app.setClipboardText(link));
+                        });
+                        continue;
+                    }
+                    if(line.startsWith("CRYSTAL_CLAJ_END ")){
+                        Core.app.post(() -> {
+                            if(child == process && process.isAlive()) ui.showInfo("CLaJ 中继连接已关闭，仍可直连。");
+                        });
+                    }
                     log.println(line);
                     log.flush();
                     if(!started && line.startsWith("CRYSTAL_READY ")){

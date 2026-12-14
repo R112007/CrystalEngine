@@ -26,12 +26,24 @@ public final class RoomServer implements NetListener{
     });
     private WorldNode entryWorld;
     private volatile boolean running = true;
-    private final boolean managed = System.getenv("CRYSTAL_OWNER") != null;
+    private final String owner;
+    private final boolean managed;
+    private final Object context;
+    private final java.util.function.Supplier<ClassLoader> loaders;
+
+    public RoomServer(String owner, Object context, java.util.function.Supplier<ClassLoader> loaders){
+        this.owner = owner;
+        this.managed = owner != null;
+        this.context = context;
+        this.loaders = loaders;
+    }
+
+    public void shutdown(){ running = false; }
     private boolean ownerConnected;
 
     public static void main(String[] args){
         try{
-            new RoomServer().run(Path.of(args[0]).toAbsolutePath(), Integer.parseInt(args[1]));
+            new RoomServer(System.getenv("CRYSTAL_OWNER"), null, null).run(Paths.get(args[0]).toAbsolutePath(), Integer.parseInt(args[1]), () -> {});
             System.exit(0);
         }catch(Throwable error){
             error.printStackTrace();
@@ -39,12 +51,12 @@ public final class RoomServer implements NetListener{
         }
     }
 
-    private WorldNode createWorld() throws Exception{
+    private ClassLoader desktopLoader() throws Exception{
         String[] paths = System.getProperty("java.class.path").split(File.pathSeparator);
         URL[] urls = new URL[paths.length];
         for(int i = 0; i < paths.length; i++) urls[i] = new File(paths[i]).toURI().toURL();
         // Isolate Vars, Groups, Arc globals and mod statics. Share only the bridge.
-        ClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader()){
+        return new URLClassLoader(urls, RoomServer.class.getClassLoader().getParent()){
             protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException{
                 if(name.equals(WorldNode.class.getName()) || name.startsWith(WorldNode.class.getName() + "$")){
                     return RoomServer.class.getClassLoader().loadClass(name);
@@ -52,6 +64,10 @@ public final class RoomServer implements NetListener{
                 return super.loadClass(name, resolve);
             }
         };
+    }
+
+    private WorldNode createWorld() throws Exception{
+        ClassLoader loader = loaders == null ? desktopLoader() : loaders.get();
         Thread thread = Thread.currentThread();
         ClassLoader old = thread.getContextClassLoader();
         thread.setContextClassLoader(loader);
@@ -62,7 +78,7 @@ public final class RoomServer implements NetListener{
         }
     }
 
-    private void run(Path root, int port) throws Exception{
+    public void run(Path root, int port, Runnable onReady) throws Exception{
         Files.createDirectories(root.resolve("data"));
         try(var channel = java.nio.channels.FileChannel.open(root.resolve("data/room.lock"),
             StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.tryLock()){
@@ -72,12 +88,16 @@ public final class RoomServer implements NetListener{
             for(String id : catalog.files.keySet()){
                 if(!catalog.disabled.contains(id)) worlds.put(id, createWorld());
             }
+            Progress progress = new Progress(root);
             entryWorld = worlds.get(catalog.entry);
             for(var entry : worlds.entrySet()){
                 String id = entry.getKey();
+                entry.getValue().configure(progress, owner, context);
                 entry.getValue().start(root, id, catalog.files.get(id).file().toPath(),
                     Collections.unmodifiableMap(worlds), port).get(120, TimeUnit.SECONDS);
             }
+            for(var node : worlds.values()) node.barrier().get(10, TimeUnit.SECONDS);
+            progress.flush();
             server.setMulticast(multicastGroup, multicastPort);
             server.setDiscoveryHandler((address, handler) -> handler.respond(ByteBuffer.wrap(entryWorld.discovery())));
             server.addListener(this);
@@ -94,27 +114,46 @@ public final class RoomServer implements NetListener{
                 if(managed) running = false;
             });
             input.setDaemon(true);
-            input.start();
+            if(context == null) input.start();
+            onReady.run();
+            ClajRelay relay = null;
+            if(context == null && System.getenv("CRYSTAL_CLAJ") != null){
+                try{
+                    relay = new ClajRelay(this, System.getenv("CRYSTAL_CLAJ_JAR"));
+                    relay.open(System.getenv("CRYSTAL_CLAJ"), System.getenv("CRYSTAL_CLAJ_VERSION"));
+                }catch(Exception | LinkageError failure){
+                    failure.printStackTrace();
+                    System.out.println("CRYSTAL_CLAJ_END initialization failed");
+                }
+            }
             try{
                 long ownerDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
                 while(running){
                     if(managed && !ownerConnected && System.nanoTime() > ownerDeadline) break;
                     server.update(5);
-                    for(Connection c : server.getConnections()){
-                        if(c.getArbitraryData() instanceof Visit visit) visit.pump();
-                    }
+                    progress.flush();
+                    for(Connection c : server.getConnections()) pump(c);
+                    if(relay != null) relay.update();
                 }
             }finally{
                 server.close();
+                if(relay != null){
+                    try{ relay.close(); }catch(Exception e){ e.printStackTrace(); }
+                }
                 // Flush inbound commands, deliveries and any returned inventory before saving.
                 for(int i = 0; i < 3; i++){
                     CompletableFuture.allOf(worlds.values().stream().map(WorldNode::barrier)
                         .toArray(CompletableFuture[]::new)).get(10, TimeUnit.SECONDS);
                 }
+                progress.flush();
                 CompletableFuture.allOf(worlds.values().stream().map(WorldNode::stop)
                     .toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
             }
         }
+    }
+
+    void pump(Connection c){
+        if(c.getArbitraryData() instanceof Visit visit) visit.pump();
     }
 
     public void connected(Connection c){
@@ -191,7 +230,7 @@ public final class RoomServer implements NetListener{
                     pending = null;
                 }
             }
-            while(socket.isConnected() && socket.getTcpWriteBufferSize() < 128 * 1024){
+            while(socket.isConnected() && socket.getTcpWriteBufferSize() < 64 * 1024){
                 Frame frame = active.output.poll();
                 if(frame == null) break;
                 active.queued.addAndGet(-frame.data().length);
