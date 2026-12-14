@@ -19,7 +19,7 @@ index a3bbaf1b099c45459216d0f29c788bdcd8036f3d..857d863dfbc32158a950b66684513b2f
  
  android{
 -    namespace = "io.anuke.mindustry"
-+    namespace = "io.anuke.crystalengine"
++    namespace = "io.r112007.crystalengine"
      buildToolsVersion = '36.0.0'
      compileSdk = 36
      sourceSets{
@@ -28,7 +28,7 @@ index a3bbaf1b099c45459216d0f29c788bdcd8036f3d..857d863dfbc32158a950b66684513b2f
          def versionNameResult = "$versionNumber-$versionType-${getBuildVersion().replace(" ", "-")}"
  
 -        applicationId "io.anuke.mindustry"
-+        applicationId "io.anuke.crystalengine"
++        applicationId "io.r112007.crystalengine"
          minSdkVersion 21
          targetSdkVersion 36
  
@@ -37,7 +37,7 @@ index a3bbaf1b099c45459216d0f29c788bdcd8036f3d..857d863dfbc32158a950b66684513b2f
  
  task run(type: Exec){
 -    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.anuke.mindustry/mindustry.android.AndroidLauncher'
-+    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.anuke.crystalengine/mindustry.android.AndroidLauncher'
++    commandLine "${findSdkDir()}/platform-tools/adb", 'shell', 'am', 'start', '-n', 'io.r112007.crystalengine/mindustry.android.AndroidLauncher'
  }
  
  if(!project.ext.hasSprites()){
