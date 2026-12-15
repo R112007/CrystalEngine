@@ -23,6 +23,10 @@ public final class RoomHost{
     private static volatile Process child;
     private static String ticket, endpoint;
 
+    public static boolean running(){
+        return hosting || child != null;
+    }
+
     public static String login(String address, String original){
         if(ticket == null || !address.endsWith("/" + endpoint) || (!hosting && (child == null || !child.isAlive()))) return original;
         String value = ticket;
@@ -45,7 +49,7 @@ public final class RoomHost{
     public static void start(HostDialog host){
         try{
             Fi root = root();
-            var catalog = new RoomCatalog(root);
+            var catalog = new RoomCatalog(root, true);
             Map<String, Fi> imports = new TreeMap<>();
             if(catalog.files.isEmpty()){
                 catalog.entry = "当前地图";
@@ -60,7 +64,7 @@ public final class RoomHost{
 
     public static void configure(HostDialog host){
         Fi root = root();
-        var catalog = new RoomCatalog(root);
+        var catalog = new RoomCatalog(root, true);
         Map<String, Fi> imports = new TreeMap<>();
         String current = "当前地图";
         if(catalog.files.isEmpty()){
@@ -71,7 +75,7 @@ public final class RoomHost{
         dialog.addCloseButton();
         Table body = mobile == null ? dialog.cont : new Table();
         if(mobile != null) dialog.cont.pane(body).grow();
-        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。保存后点击「多地图联机」开房。关房后进度写回房主关联的单人存档。").wrap().width(530f).row();
+        body.add("勾选同时运行的存档，点击「设为入口」选择出生地图。进度直接保存到房主的本地存档。").wrap().width(530f).row();
         Table list = new Table();
         Set<String> reserved = OS.isWindows ? new TreeSet<>(String.CASE_INSENSITIVE_ORDER) : new TreeSet<>();
         reserved.addAll(catalog.files.keySet());
@@ -154,9 +158,19 @@ public final class RoomHost{
                 if(catalog.disabled.contains(item.getKey())) continue;
                 Fi dest = root.child(item.getKey() + ".msav");
                 if(dest.exists()) throw new IOException("文件已存在 " + dest.name());
-                if(item.getValue() == null) SaveIO.save(dest);
-                else item.getValue().copyTo(dest);
-                RoomSaves.remember(root, item.getKey(), item.getValue());
+                Fi source = item.getValue();
+                if(source == null){
+                    if(control.saves.getCurrent() == null){
+                        if(state.isCampaign()) control.saves.saveSector(state.getSector());
+                        else control.saves.addSave(state.map.name());
+                        Core.settings.put("crystal-room-root-" + control.saves.getCurrent().file.name(), root.name());
+                    }
+                    source = control.saves.getCurrent().file;
+                }else if(!control.saves.getSaveSlots().contains(s -> s.file.equals(item.getValue()))){
+                    source.copyTo(dest);
+                    continue;
+                }
+                RoomSaves.link(root, item.getKey()).writeString(source.name());
             }
             root.child("selection.txt").writeString(catalog.entry + "\n" + String.join("\n", catalog.disabled));
             if(dialog != null){

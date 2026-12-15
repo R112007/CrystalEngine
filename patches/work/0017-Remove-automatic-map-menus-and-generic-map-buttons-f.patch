@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Tue, 15 Dec 2026 08:33:56 +0800
+Subject: [PATCH 17/17] Remove automatic map menus and generic map buttons from
+ room UI
+
+---
+ core/src/mindustry/core/RoomClient.java         |  8 ++------
+ core/src/mindustry/ui/dialogs/PausedDialog.java | 14 +++-----------
+ core/src/mindustry/ui/dialogs/PlanetDialog.java | 11 -----------
+ 3 files changed, 5 insertions(+), 28 deletions(-)
+
+diff --git a/core/src/mindustry/core/RoomClient.java b/core/src/mindustry/core/RoomClient.java
+index b421a5eccd9d8b86d86e35ca6030b52f291d3bd8..70d7545f830ab3224c11bdc76ff1643c64db94d4 100644
+--- a/core/src/mindustry/core/RoomClient.java
++++ b/core/src/mindustry/core/RoomClient.java
+@@ -22,10 +22,7 @@ public final class RoomClient{
+     public static boolean openPlanet(){
+         if(!active()) return false;
+         if(netClient.roomSectors.isEmpty()){
+-            if(!state.isCampaign()){
+-                menu();
+-                return false;
+-            }
++            if(!state.isCampaign()) return false;
+             Call.serverPacketReliable("crystal-room", "sync");
+         }
+         return true;
+@@ -71,8 +68,7 @@ public final class RoomClient{
+         if(base(target)){
+             int index = netClient.roomSectors.get(target, -1);
+             if(index == -2) Call.serverPacketReliable("crystal-launch", RoomCampaign.key(target));
+-            else if(index < 0) menu();
+-            else Call.serverPacketReliable("crystal-room", "map " + index);
++            else if(index >= 0) Call.serverPacketReliable("crystal-room", "map " + index);
+         }else if(launchable(target)){
+             StringBuilder request = new StringBuilder(RoomCampaign.key(target)).append(' ').append(universe.getLastLoadout().findCore().name);
+             universe.getLaunchResources().each((item, count) -> {
+diff --git a/core/src/mindustry/ui/dialogs/PausedDialog.java b/core/src/mindustry/ui/dialogs/PausedDialog.java
+index 6878dd5807338a298670037a1b2e509e200bd039..5a47af950824c1679b2b2856509d91d34c777488 100644
+--- a/core/src/mindustry/ui/dialogs/PausedDialog.java
++++ b/core/src/mindustry/ui/dialogs/PausedDialog.java
+@@ -48,11 +48,6 @@ public class PausedDialog extends BaseDialog{
+         addCloseListener();
+     }
+ 
+-    private void chooseWorld(){
+-        hide();
+-        Call.serverPacketReliable("crystal-room", "menu");
+-    }
+-
+     void rebuild(){
+         cont.clear();
+ 
+@@ -105,9 +100,8 @@ public class PausedDialog extends BaseDialog{
+                     cont.button("@planetmap", Icon.map, () -> {
+                         hide();
+                         ui.planet.show();
+-                    });
+-                    cont.button("切换地图", Icon.map, this::chooseWorld);
+-                }else cont.button("切换地图", Icon.map, this::chooseWorld).colspan(2).width(dw * 2 + 10f);
++                    }).colspan(2).width(dw * 2 + 10f);
++                }
+             }else cont.button(state.isEditor() ? "@hostserver.mobile" : "@hostserver", Icon.host, () -> {
+                 if(net.server() && steam){
+                     platform.inviteFriends();
+@@ -168,9 +162,7 @@ public class PausedDialog extends BaseDialog{
+                 cont.row();
+             }
+ 
+-            if(net.client() && netClient.multiWorld){
+-                cont.buttonRow("切换地图", Icon.map, this::chooseWorld);
+-            }else cont.buttonRow("@hostserver.mobile", Icon.host, ui.host::show).disabled(b -> net.active());
++            if(!netClient.multiWorld) cont.buttonRow("@hostserver.mobile", Icon.host, ui.host::show).disabled(b -> net.active());
+ 
+             cont.buttonRow("@quit", Icon.exit, this::showQuitConfirm).update(s -> {
+                 s.setText(control.saves.getCurrent() != null && control.saves.getCurrent().isAutosave() ? "@save.quit" : "@quit");
+diff --git a/core/src/mindustry/ui/dialogs/PlanetDialog.java b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+index 26ff67668f26ce35ad20574bd7d3ce1ae9c93182..e2fecc54cd463548381e6edd21366d85e14f597b 100644
+--- a/core/src/mindustry/ui/dialogs/PlanetDialog.java
++++ b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+@@ -258,7 +258,6 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             state.planet = roomView() ? content.planets().find(this::selectable) : Planets.serpulo;
+             if(state.planet == null){
+                 state.planet = Planets.serpulo;
+-                showRoomMaps();
+                 return this;
+             }
+         }
+@@ -335,17 +334,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         return RoomClient.active() && mode == look;
+     }
+ 
+-    void showRoomMaps(){
+-        hide();
+-        RoomClient.menu();
+-    }
+-
+     void addTech(){
+-        if(roomView()){
+-            if(!netClient.multiWorld) return;
+-            buttons.button("全部地图", Icon.map, this::showRoomMaps).size(200f, 54f).pad(2).bottom();
+-            return;
+-        }
+         buttons.button("@techtree", Icon.tree, () -> ui.research.show()).size(200f, 54f).visible(() -> mode == look).pad(2).bottom();
+     }
+ 

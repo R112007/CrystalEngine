@@ -32,6 +32,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     private final CompletableFuture<Void> ready = new CompletableFuture<>(), stopped = new CompletableFuture<>();
     private volatile byte[] listing;
     private Fi directory, source, save;
+    private boolean local;
     private String id, idle;
     private Map<String, WorldNode> worlds;
     private boolean syncing, opening;
@@ -77,7 +78,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 }
             }
         }
-        Fi info = launch == null ? directory.child("sector.json") : file.parent().child("sector.json");
+        Fi info = local || launch == null ? directory.child("sector.json") : file.parent().child("sector.json");
         if(meta.rules.sector != null && info.exists()){
             meta.rules.sector.info = JsonIO.read(mindustry.game.SectorInfo.class, info.readString());
         }
@@ -125,6 +126,22 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         directory = new Fi(root.resolve("data").resolve(id).toFile());
         source = new Fi(input.toFile());
         save = directory.child("world.msav");
+        Fi folder = new Fi(root.toFile());
+        local = secret != null && folder.child("host-progress.txt").exists();
+        if(local){
+            Fi saves = folder.parent().parent().child("saves");
+            if(launch == null || launch.schematic == null){
+                Fi ref = launch == null ? folder.child("links").child(id + ".txt") : folder.child("standby").child(id).child("slot.txt");
+                String name = ref.readString().split("\\R", 2)[0];
+                if(!name.endsWith(".msav") || name.contains("/") || name.contains("\\") || name.contains(":"))
+                    throw new IllegalArgumentException("Invalid slot " + id);
+                save = saves.child(name);
+            }else{
+                save = saves.child("sector-" + launch.key.replace('/', '-') + ".msav");
+                if(!save.parent().equals(saves) || save.exists() || SaveIO.backupFileFor(save).exists())
+                    throw new IllegalArgumentException("Sector slot already exists or invalid");
+            }
+        }
         var required = new arc.struct.Seq<Fi>();
         Fi list = source.sibling("content-mods.txt");
         if(secret != null && list.exists()){
@@ -338,9 +355,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
                 Call.clientPacketReliable(peer, "crystal-captured", captures.toString());
                 progress.sendPaid((key, amount) -> Call.clientPacketReliable(peer, "crystal-paid", key + "\t" + amount));
             }
-            if(!peer.transfer) showMaps.get(peer);
             peer.transfer = false;
-            e.player.sendMessage("[accent]/world[]  " + id.replace("[", "[[") + " | /g 全房间聊天");
         });
         Events.fire(new ServerLoadEvent());
         try{
@@ -351,7 +366,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             if(launch != null && launch.schematic != null){
                 generateSector();
             }else{
-                if(launch != null) file = source.sibling("standby").child(id).child("world.msav");
+                if(launch != null && !local) file = source.sibling("standby").child(id).child("world.msav");
                 loadWorld(file);
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
@@ -619,6 +634,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
 
     private void persist(){
         SaveIO.save(save);
+        if(local && launch != null) source.sibling("links").child(id + ".txt").writeString(save.name());
         if(state.isCampaign() && source.sibling("host-progress.txt").exists()){
             directory.child("sector.json").writeString(JsonIO.write(state.getSector().info));
         }

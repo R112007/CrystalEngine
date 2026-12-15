@@ -12,6 +12,10 @@ public final class RoomCatalog{
     public String entry;
 
     public RoomCatalog(Fi root){
+        this(root, false);
+    }
+
+    public RoomCatalog(Fi root, boolean local){
         for(Fi f : root.list()){
             String lower = f.name().toLowerCase(Locale.ROOT);
             if(!lower.endsWith(".msav") || lower.endsWith(".msav-backup.msav") ||
@@ -28,6 +32,18 @@ public final class RoomCatalog{
         for(Fi dir : root.child("data").list()){
             if(dir.isDirectory() && (valid(dir.child("world.msav")) || valid(dir.child("world.msav-backup.msav")))){
                 files.putIfAbsent(dir.name(), root.child(dir.name() + ".msav"));
+            }
+        }
+        if(local){
+            Fi saves = root.parent().parent().child("saves");
+            for(Fi link : root.child("links").list()){
+                if(!link.name().endsWith(".txt") || link.isDirectory()) continue;
+                String name = link.readString().split("\\R", 2)[0];
+                if(!name.endsWith(".msav") || name.contains("/") || name.contains("\\") || name.contains(":")) continue;
+                Fi slot = saves.child(name);
+                String id = link.nameWithoutExtension();
+                if(valid(slot)) files.put(id, slot);
+                else files.remove(id);
             }
         }
         Fi config = root.child("selection.txt");

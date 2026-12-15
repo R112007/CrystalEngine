@@ -50,6 +50,7 @@ public class DesktopRoomTest{
                 world.loadSector(SectorPresets.groundZero.sector);
                 logic.play();
                 state.wave = 3;
+                if(!launch) state.rules.defaultTeam.core().items.set(Items.copper, 7);
                 if(launch){
                     state.rules.waves = state.rules.attackMode = false;
                     state.getSector().info.wasCaptured = true;
@@ -77,12 +78,7 @@ public class DesktopRoomTest{
             // Simulate native launchers with an unusable java.class.path.
             System.setProperty("java.class.path", "missing.jar");
             click("多地图联机");
-            if(campaign && !launch){
-                click("使用房间");
-                var backup = room.child("backups").list()[0].child("a");
-                if(mindustry.io.SaveIO.getMeta(backup.child("single.msav")).wave != 3 ||
-                   mindustry.io.SaveIO.getMeta(backup.child("room.msav")).wave != 7) throw new AssertionError("Lost old saves");
-            }
+
         }
         Events.run(Trigger.update, DesktopRoomTest::update);
     }
@@ -95,8 +91,7 @@ public class DesktopRoomTest{
         boolean initiator = owner == new Fi("launch.txt").readString().trim().equals("host");
         var target = SectorPresets.frozenForest.sector;
         if(step < 2){
-            if(Core.scene.getDialog() == null || Core.scene.getDialog().find(e -> e instanceof TextButton b && "取消".contentEquals(b.getText())) == null) return;
-            click("取消");
+            if(netClient.roomSectors.isEmpty()) return;
             if(netClient.roomSectors.size != (standby ? 2 : 1)) throw new AssertionError("Expected one map");
             mark(owner ? "host-ready" : "guest-ready");
             since = Time.millis();
@@ -155,6 +150,13 @@ public class DesktopRoomTest{
             click(Core.bundle.get("sectors.go"));
             step = 8;
         }else if(step == 8 && state.getSector() == target && netClient.roomSectors.size == 2){
+            if(owner){
+                var first = SectorPresets.groundZero.sector;
+                Fi room = dataDirectory.child("rooms/" + first.save.file.nameWithoutExtension());
+                String id = "sector-" + target.planet.id + "-" + target.id;
+                if(!control.saves.getSectorFile(target).exists() || room.child("data/" + id + "/world.msav").exists())
+                    throw new AssertionError("Expected only the host's local sector save");
+            }
             if(standby && state.wave != 12) throw new AssertionError("Wave lost");
             if(state.rules.defaultTeam.core().items.get(Items.copper) != (standby ? 789 : 2000)) throw new AssertionError("Cargo lost");
             mark(initiator ? "launched" : "followed");
@@ -168,8 +170,7 @@ public class DesktopRoomTest{
         int paid = netClient.roomPaid.get("serpulo/junction/copper", 0);
         int copper = state.rules.defaultTeam.core().items.get(Items.copper);
         if(step < 2){
-            if(Core.scene.getDialog() == null || Core.scene.getDialog().find(e -> e instanceof TextButton b && "2. b".contentEquals(b.getText())) == null) return;
-            click("取消");
+            if(netClient.roomSectors.isEmpty()) return;
             mark(owner ? "host-ready" : "guest-ready");
             step = 2;
         }else if(step == 2 && sync.child("guest-ready").exists() && (owner || Blocks.conveyor.unlockedHost())){
@@ -255,7 +256,7 @@ public class DesktopRoomTest{
         }
         if(campaign && step == 6){
             if(Time.timeSinceMillis(since) > 15000) throw new AssertionError("Save sync timeout");
-            if(net.active()) return;
+            if(net.active() || crystalengine.RoomHost.running()) return;
             var first = SectorPresets.groundZero.sector;
             var second = SectorPresets.frozenForest.sector;
             if(launch && owner){
@@ -281,7 +282,7 @@ public class DesktopRoomTest{
                 step = 7;
                 logic.reset();
                 first.save.load();
-                if(state.wave != 7 || state.rules.defaultTeam.core().items.get(Items.copper) != 0)
+                if(state.wave != 3 || state.rules.defaultTeam.core().items.get(Items.copper) != 0)
                     throw new AssertionError("Wrong first solo inventory or wave");
                 logic.reset();
                 second.save.load();
@@ -337,18 +338,16 @@ public class DesktopRoomTest{
         }
         String map = state.map.name();
         if(step < 2 && map.equals("Ancient Caldera")){
-            if(Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) == null) return;
+            if(!netClient.multiWorld) return;
             mark(owner ? "host-ready" : "guest-ready");
-            if(owner) click("取消");
             tick = state.tick;
             since = Time.millis();
             step = 2;
         }else if(owner && step == 2 && sync.child("guest-ready").exists() && Time.timeSinceMillis(since) > 1500){
             ui.paused.show();
-            click("切换地图");
-            step = 7;
-        }else if(owner && step == 7 && Core.scene.root.find(e -> e instanceof TextButton b && "2. 峡谷 测试".contentEquals(b.getText())) != null){
-            click("2. 峡谷 测试");
+            if(ui.paused.find(e -> e instanceof TextButton b && "切换地图".contentEquals(b.getText())) != null) throw new AssertionError("Unexpected switch button");
+            ui.paused.hide();
+            mindustry.gen.Call.serverPacketReliable("crystal-room", "map 1");
             step = 3;
         }else if(owner && step == 3 && map.equals("Canyon")){
             since = Time.millis();
@@ -358,7 +357,7 @@ public class DesktopRoomTest{
             step = 5;
         }else if(!owner && step == 2 && sync.child("host-moved").exists() && map.equals("Ancient Caldera") && state.tick > tick + 30){
             mark("guest-stayed");
-            click("2. 峡谷 测试");
+            mindustry.gen.Call.serverPacketReliable("crystal-room", "map 1");
             step = 3;
         }else if(!owner && step == 3 && map.equals("Canyon")){
             since = Time.millis();

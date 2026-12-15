@@ -83,7 +83,8 @@ public final class RoomServer implements NetListener{
         try(var channel = java.nio.channels.FileChannel.open(root.resolve("data/room.lock"),
             StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.tryLock()){
             if(lock == null) throw new IOException("Room already running");
-            var catalog = new RoomCatalog(new arc.files.Fi(root.toFile()));
+            boolean local = managed && Files.exists(root.resolve("host-progress.txt"));
+            var catalog = new RoomCatalog(new arc.files.Fi(root.toFile()), local);
             if(catalog.entry == null) throw new IOException("No enabled .msav files in " + root);
             for(String id : catalog.files.keySet()){
                 if(!catalog.disabled.contains(id)) worlds.put(id, createWorld());
@@ -102,7 +103,7 @@ public final class RoomServer implements NetListener{
             for(var entry : worlds.entrySet()){
                 String id = entry.getKey();
                 entry.getValue().configure(progress, owner, context);
-                entry.getValue().start(root, id, catalog.files.get(id).file().toPath(),
+                entry.getValue().start(root, id, local ? root.resolve(id + ".msav") : catalog.files.get(id).file().toPath(),
                     Collections.unmodifiableMap(worlds), port).get(120, TimeUnit.SECONDS);
             }
             for(var node : worlds.values()) node.barrier().get(10, TimeUnit.SECONDS);
@@ -115,7 +116,7 @@ public final class RoomServer implements NetListener{
                     String saved = progress.standby.get(request.key);
                     if((saved == null) != (request.schematic != null)) throw new IOException("Sector changed");
                     String id = saved == null ? "sector-" + UUID.randomUUID().toString().substring(0, 8) : saved;
-                    if(catalog.files.containsKey(id) || worlds.containsKey(id) || Files.exists(root.resolve("data").resolve(id)))
+                    if(catalog.files.containsKey(id) || worlds.containsKey(id) || (!(local && saved != null) && Files.exists(root.resolve("data").resolve(id))))
                         throw new IOException("Duplicate map " + id);
                     WorldNode node = createWorld();
                     node.configure(progress, owner, context);

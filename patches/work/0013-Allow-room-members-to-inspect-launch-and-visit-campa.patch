@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: R112007 <1828746771@qq.com>
 Date: Mon, 14 Dec 2026 23:45:59 +0800
-Subject: [PATCH 13/16] Allow room members to inspect, launch and visit
+Subject: [PATCH 13/17] Allow room members to inspect, launch and visit
  campaign sectors
 
 ---

@@ -14,36 +14,20 @@ import java.nio.file.*;
 import java.util.*;
 import static mindustry.Vars.*;
 
-/** Only the host process can access single-player slots. The server works on snapshots. */
+/** Host and simulations use the same files in saves/. */
 final class RoomSaves{
     final Fi root;
     final List<Binding> bindings = new ArrayList<>();
     final Set<Fi> targets = new HashSet<>();
-    final Fi backup;
     final RoomCatalog catalog;
 
     RoomSaves(Fi root){
         this.root = root;
-        catalog = new RoomCatalog(root);
-        backup = root.child("backups").child(Long.toString(Time.millis()));
+        catalog = new RoomCatalog(root, true);
     }
 
     static Fi link(Fi root, String id){
         return root.child("links").child(id + ".txt");
-    }
-
-    static void remember(Fi root, String id, Fi source){
-        var current = control.saves.getCurrent();
-        if(source == null && current != null) source = current.file;
-        String value = source == null ? "@current" : "@external";
-        for(var slot : control.saves.getSaveSlots()){
-            if(slot.file.equals(source)) value = slot.file.name();
-        }
-        link(root, id).writeString(value);
-    }
-
-    static String stamp(Fi file){
-        return file.exists() ? file.lastModified() + "-" + file.length() : "";
     }
 
     static void replace(Fi source, Fi dest) throws IOException{
@@ -59,9 +43,7 @@ final class RoomSaves{
         final Fi dir, world, info, link, target;
         final Sector sector;
         final SaveSlot slot;
-        final boolean conflict;
-        boolean useRoom;
-        String before;
+        final Fi input;
 
         Binding(String id, Fi seed) throws IOException{
             this.id = id;
@@ -70,8 +52,8 @@ final class RoomSaves{
             info = dir.child("sector.json");
             link = link(root, id);
             Fi old = SaveIO.backupFileFor(world);
-            if(!RoomCatalog.valid(world) && RoomCatalog.valid(old)) replace(old, world);
-            Fi input = world.exists() ? world : seed;
+            input = seed.parent().equals(saveDirectory) ? seed :
+                RoomCatalog.valid(world) ? world : RoomCatalog.valid(old) ? old : seed;
             var meta = SaveIO.getMeta(SaveIO.getStream(input));
             sector = meta.rules.sector;
             String[] fields = link.exists() ? link.readString().split("\n", -1) : new String[]{""};
@@ -91,7 +73,7 @@ final class RoomSaves{
                     id.equals((s.getName() + " (" + s.file.nameWithoutExtension() + ")").replaceAll("[^\\p{L}\\p{N} _,-]", "_").trim()));
             }
             if(selected == null && sector == null && !name.startsWith("@") && !name.isEmpty()){
-                throw new IOException("找不到关联的单人存档 " + name);
+                throw new IOException("找不到关联的本地存档 " + name);
             }
             if(selected != null && (selected.getSector() != sector || (sector == null &&
                 !Objects.equals(selected.meta.tags.get("mapname"), meta.tags.get("mapname"))))){
@@ -102,45 +84,28 @@ final class RoomSaves{
                 target = slot.file;
             }else if(sector != null){
                 target = control.saves.getSectorFile(sector);
-            }else if(seed.exists() && !SaveIO.getMeta(SaveIO.getStream(seed)).isMap()){
+            }else{
                 // Imported saves get a local slot. Never write back to a file picker path.
                 int index = 0;
                 Fi free;
                 do{ free = SaveIO.fileFor(index++); }while(free.exists() || targets.contains(free));
                 target = free;
-            }else{
-                target = null;
             }
-            if(target != null && !targets.add(target)) throw new IOException("多个地图对应同一单人存档，请只勾选一个 " + target.name());
-            if(slot == null && target != null && target.exists()) throw new IOException("无法识别已有存档 " + target.name());
-            conflict = slot != null && (world.exists() ? fields.length < 2 || !fields[1].equals(stamp(world)) :
-                name.equals("@external") || name.isEmpty());
+            if(!targets.add(target)) throw new IOException("多个地图对应同一本地存档 " + target.name());
+            if(slot == null && target.exists() && !target.equals(input)) throw new IOException("无法识别已有存档 " + target.name());
         }
 
         void prepare() throws IOException{
             if(slot != null && slot == control.saves.getCurrent()) slot.save();
-            if(conflict){
-                Fi folder = backup.child(id);
-                target.copyTo(folder.child("single.msav"));
-                (world.exists() ? world : catalog.files.get(id)).copyTo(folder.child("room.msav"));
-                if(info.exists()) info.copyTo(folder.child("room.json"));
-                if(sector != null) folder.child("single.json").writeString(JsonIO.write(sector.info));
-            }
-            if(slot != null && !useRoom){
-                replace(target, world);
-                if(sector != null) info.writeString(JsonIO.write(sector.info));
-            }
-            if(target != null) before = stamp(target);
+            if(!target.exists()) replace(input, target);
+            link.writeString(target.name());
+            if(sector != null && slot != null) info.writeString(JsonIO.write(sector.info));
         }
 
         void finish() throws IOException{
-            if(target == null) return;
-            if(!before.equals(stamp(target))) throw new IOException("单人存档已变化，已保留房间进度 " + id);
-            SaveMeta meta = SaveIO.getMeta(SaveIO.getStream(world));
+            SaveMeta meta = SaveIO.getMeta(SaveIO.getStream(target));
             if(meta.rules.sector != sector) throw new IOException("区块不匹配 " + id);
             SectorInfo saved = sector == null ? null : JsonIO.read(SectorInfo.class, info.readString());
-            if(target.exists()) target.copyTo(SaveIO.backupFileFor(target));
-            replace(world, target);
             SaveSlot updated = slot;
             if(updated == null){
                 updated = control.saves.new SaveSlot(target);
@@ -162,31 +127,11 @@ final class RoomSaves{
             for(var e : catalog.files.entrySet()){
                 if(!catalog.disabled.contains(e.getKey())) bindings.add(new Binding(e.getKey(), e.getValue()));
             }
-            next(0, null, start);
-        }catch(Exception e){ ui.showException(e); }
-    }
-
-    private void next(int index, Boolean useRoom, Runnable start){
-        try{
-            for(int i = index; i < bindings.size(); i++){
-                Binding b = bindings.get(i);
-                if(b.conflict && useRoom == null){
-                    int pos = i;
-                    ui.showCustomConfirm("选择进度", b.id + " 有两份进度。两份都会备份，关房后单人存档将接续所选进度。",
-                        "使用单人", "使用房间", () -> next(pos, false, start), () -> next(pos, true, start));
-                    return;
-                }
-                b.useRoom = Boolean.TRUE.equals(useRoom);
-                useRoom = null;
-            }
             for(var b : bindings) b.prepare();
             stageBases();
             start.run();
         }catch(Exception e){ ui.showException(e); }
     }
-
-    // Snapshot other single-player bases without starting an extra simulation for each.
-    final Map<String, String> original = new HashMap<>();
 
     void stageBases() throws IOException{
         Set<Sector> occupied = new HashSet<>();
@@ -194,7 +139,7 @@ final class RoomSaves{
         for(var entry : catalog.files.entrySet()){
             if(!catalog.disabled.contains(entry.getKey())) continue;
             Fi file = root.child("data").child(entry.getKey()).child("world.msav");
-            if(!file.exists()) file = entry.getValue();
+            if(entry.getValue().parent().equals(saveDirectory) || !file.exists()) file = entry.getValue();
             Sector sector = SaveIO.getMeta(file).rules.sector;
             if(sector != null){
                 occupied.add(sector);
@@ -212,10 +157,8 @@ final class RoomSaves{
                     list.append(key).append('\n');
                     continue;
                 }
-                Fi dir = root.child("standby").child(id);
-                replace(sector.save.file, dir.child("world.msav"));
-                dir.child("sector.json").writeString(JsonIO.write(sector.info));
-                original.put(key, stamp(sector.save.file));
+                root.child("standby").child(id).child("slot.txt").writeString(sector.save.file.name());
+                root.child("data").child(id).child("sector.json").writeString(JsonIO.write(sector.info));
                 list.append(key).append('\t').append(id).append('\n');
             }
         }
@@ -224,20 +167,16 @@ final class RoomSaves{
 
     void finish(){
         try{
-            for(var entry : new RoomCatalog(root).files.entrySet()){
+            for(var entry : new RoomCatalog(root, true).files.entrySet()){
                 String id = entry.getKey();
                 if(catalog.files.containsKey(id) || !id.startsWith("sector-")) continue;
                 Binding b = new Binding(id, entry.getValue());
                 if(b.sector == null) continue;
-                b.before = original.getOrDefault(RoomCampaign.key(b.sector), "");
                 bindings.add(b);
             }
             for(var b : bindings) b.finish();
             mergeCampaign();
             Core.settings.forceSave();
-            for(var b : bindings){
-                if(b.target != null) b.link.writeString(b.target.name() + "\n" + stamp(b.world));
-            }
         }catch(Exception e){ ui.showException(e); }
     }
 

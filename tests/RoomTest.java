@@ -110,7 +110,7 @@ public class RoomTest implements NetListener, AutoCloseable{
         try(var a = new RoomTest("first"); var b = new RoomTest("second")){
             String main = a.load();
             check(main.equals(b.load()));
-            check(a.menus.poll(5, TimeUnit.SECONDS) != null && b.menus.poll(5, TimeUnit.SECONDS) != null);
+            check(a.menus.poll(300, TimeUnit.MILLISECONDS) == null && b.menus.isEmpty());
             a.move("missing");
             a.move("");
             var menu = a.menus.poll(5, TimeUnit.SECONDS);
