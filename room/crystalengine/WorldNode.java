@@ -130,6 +130,7 @@ public interface WorldNode{
 
     /** Immutable campaign location published after loading, empty for custom maps. */
     String sectorKey();
+    String sectorSnapshot();
     void launching(Launch launch);
     void refreshMaps();
     void configure(Progress progress, String owner, Object context);

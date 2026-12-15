@@ -43,6 +43,9 @@ public class DesktopRoomTest{
                     world.loadSector(SectorPresets.frozenForest.sector);
                     logic.play();
                     state.wave = 12;
+                    state.getSector().info.name = "Northern base";
+                    state.getSector().info.contentIcon = Items.copper;
+                    state.rules.waves = true;
                     state.rules.defaultTeam.core().items.set(Items.copper, 789);
                     control.saves.saveSector(state.getSector());
                     logic.reset();
@@ -119,16 +122,34 @@ public class DesktopRoomTest{
         }else if(step == 3 && sync.child("host-view").exists() && sync.child("guest-view").exists()){
             if(standby){
                 if(netClient.roomSectors.get(target, -1) != -2) throw new AssertionError("Expected standby base");
-                if(initiator){
-                    mark("planet");
-                    click(Core.bundle.get("sectors.go"));
-                    mark("existing");
+                var remote = mindustry.core.RoomClient.view(target);
+                var live = mindustry.core.RoomClient.view(state.getSector()).info;
+                if(live.wave != 3 || live.items.get(Items.copper) != 3000 || !remote.name().equals("Northern base") || Core.scene.getDialog() != ui.planet){
+                    if(Time.timeSinceMillis(since) > 8000) throw new AssertionError("Missing sector statistics or planet dialog");
+                    return;
                 }
-                step = initiator ? 8 : 4;
+                if(remote.info.contentIcon != Items.copper || !remote.isAttacked() || remote.info.wave != 12 ||
+                    remote.items().get(Items.copper) != 789 || remote.info == target.info ||
+                    (!owner && target.info.name != null)) throw new AssertionError("Incorrect sector view");
+                click(Core.bundle.get("stats"));
+                step = 30;
+                since = Time.millis();
                 return;
             }
             if(owner) mindustry.gen.Call.serverPacketReliable("crystal-research", target.preset.name);
             step = 10;
+        }else if(step == 30 && Time.timeSinceMillis(since) > 700){
+            mark(owner ? "host-stats" : "guest-stats");
+            Core.scene.getDialog().hide();
+            step = 31;
+        }else if(step == 31 && Core.scene.getDialog() == ui.planet){
+            if(initiator){
+                mark("planet");
+                click(Core.bundle.get("sectors.go"));
+                mark("existing");
+            }
+            step = initiator ? 8 : 4;
+            return;
         }else if(step == 10 && target.preset.unlockedHost() && Time.timeSinceMillis(since) > 900){
             if(!ui.planet.isShown()) throw new AssertionError("No planet");
             if(initiator){
@@ -311,7 +332,7 @@ public class DesktopRoomTest{
             return;
         }
         if(!net.client() || !state.isGame() || netClient.isConnecting() || !player.isAdded()) return;
-        if(campaign && step >= 20){
+        if(campaign && step >= 20 && step < 30){
             if(launch && step == 20 && netClient.roomOwner && netClient.roomSectors.containsKey(SectorPresets.frozenForest.sector)){
                 mark("room-resumed");
                 step = 21;

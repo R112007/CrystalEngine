@@ -158,6 +158,7 @@ final class RoomSaves{
                     continue;
                 }
                 root.child("standby").child(id).child("slot.txt").writeString(sector.save.file.name());
+                root.child("standby").child(id).child("time.txt").writeString(Long.toString(sector.save.meta.timePlayed));
                 root.child("data").child(id).child("sector.json").writeString(JsonIO.write(sector.info));
                 list.append(key).append('\t').append(id).append('\n');
             }

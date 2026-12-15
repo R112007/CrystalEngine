@@ -1,0 +1,464 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Tue, 15 Dec 2026 08:47:18 +0800
+Subject: [PATCH 18/18] Show synchronized room sector statistics in the
+ campaign UI
+
+---
+ core/src/mindustry/core/NetClient.java        |  3 +
+ core/src/mindustry/core/RoomClient.java       | 84 ++++++++++++++++++
+ core/src/mindustry/io/SaveVersion.java        |  2 +-
+ core/src/mindustry/ui/RoomCampaignUI.java     | 17 ++--
+ .../mindustry/ui/dialogs/PlanetDialog.java    | 88 +++++++++++--------
+ 5 files changed, 150 insertions(+), 44 deletions(-)
+
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index 21bd31609e48d4323e9b1d259d46a374b86d86cd..cf0ffcf9a429ee9e1a838c208f94e670c83cc502 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -98,6 +98,7 @@ public class NetClient implements ApplicationListener{
+             else roomPaid.remove(key);
+             Events.fire(new RoomClient.Changed());
+         });
++        addPacketHandler("crystal-sector", RoomClient::receive);
+         addPacketHandler("crystal-room", value -> {
+             multiWorld = true;
+             roomSectors.clear();
+@@ -122,6 +123,7 @@ public class NetClient implements ApplicationListener{
+         });
+ 
+         net.handleClient(Connect.class, packet -> {
++            RoomClient.clearViews();
+             multiWorld = roomOwner = false;
+             roomSectors.clear();
+             roomPaid.clear();
+@@ -173,6 +175,7 @@ public class NetClient implements ApplicationListener{
+         });
+ 
+         net.handleClient(Disconnect.class, packet -> {
++            RoomClient.clearViews();
+             if(quietReset) return;
+ 
+             connecting = false;
+diff --git a/core/src/mindustry/core/RoomClient.java b/core/src/mindustry/core/RoomClient.java
+index 70d7545f830ab3224c11bdc76ff1643c64db94d4..7247d83790dacc5495c11beafd6aceeebd31300a 100644
+--- a/core/src/mindustry/core/RoomClient.java
++++ b/core/src/mindustry/core/RoomClient.java
+@@ -15,6 +15,89 @@ public final class RoomClient{
+ 
+     public static class Changed{}
+ 
++    private static final arc.struct.ObjectMap<Sector, View> views = new arc.struct.ObjectMap<>();
++    private static final StringBuilder pending = new StringBuilder();
++
++    /** Detached display data. Never attach room metadata or a save slot to the local planet. */
++    private static class View extends Sector{
++        final Sector original;
++        long played;
++
++        View(Sector sector){
++            super(sector.planet, sector.tile);
++            original = sector;
++            preset = sector.preset;
++            threat = sector.threat;
++            generateEnemyBase = sector.generateEnemyBase;
++            info.waves = false;
++        }
++
++        @Override public boolean hasBase(){ return base(original); }
++        @Override public boolean isBeingPlayed(){ return original == state.getSector(); }
++        @Override public boolean isAttacked(){ return hasBase() && (info.waves || info.attack); }
++        @Override public boolean isCaptured(){ return captured(original); }
++        @Override public boolean hasEnemyBase(){ return super.hasEnemyBase() && (!hasBase() || info.attack); }
++        @Override public void saveInfo(){}
++    }
++
++    public static Sector view(Sector sector){
++        if(sector == null || sector instanceof View) return sector;
++        return views.get(sector, () -> new View(sector));
++    }
++
++    public static long played(Sector sector){
++        return ((View)view(sector)).played;
++    }
++
++    public static boolean standby(Sector sector){
++        return netClient.roomSectors.get(((View)view(sector)).original, -1) == -2;
++    }
++
++    public static void eachImport(Sector target, arc.func.Cons<Sector> action){
++        for(Sector sector : target.planet.sectors){
++            if(!base(sector)) continue;
++            Sector other = view(sector);
++            if(other != target && other.info.destination == target && other.info.anyExports()) action.get(other);
++        }
++    }
++
++    static void clearViews(){
++        views.clear();
++        pending.setLength(0);
++    }
++
++    static void receive(String part){
++        if(!netClient.multiWorld || part.isEmpty()) return;
++        if(part.equals("done")){
++            pending.setLength(0);
++            arc.Events.fire(new Changed());
++            return;
++        }
++        if(pending.length() + part.length() > 1024 * 1024){
++            pending.setLength(0);
++            return;
++        }
++        pending.append(part, 1, part.length());
++        if(part.charAt(0) != '=') return;
++        String[] data = pending.toString().split("\n", 3);
++        pending.setLength(0);
++        if(data.length != 3) return;
++        for(Sector sector : netClient.roomSectors.keys()){
++            if(!RoomCampaign.key(sector).equals(data[0])) continue;
++            try{
++                var info = mindustry.io.JsonIO.read(mindustry.game.SectorInfo.class, data[2]);
++                info.destination = view(info.destination);
++                info.origin = view(info.origin);
++                View display = (View)view(sector);
++                display.played = Long.parseLong(data[1]);
++                display.info = info;
++            }catch(RuntimeException ex){
++                arc.util.Log.warn("Invalid sector snapshot for @: @", data[0], ex);
++            }
++            break;
++        }
++    }
++
+     public static boolean active(){
+         return net.client() && (state.isCampaign() || netClient.multiWorld);
+     }
+@@ -25,6 +108,7 @@ public final class RoomClient{
+             if(!state.isCampaign()) return false;
+             Call.serverPacketReliable("crystal-room", "sync");
+         }
++        Call.serverPacketReliable("crystal-room", "sectors");
+         return true;
+     }
+ 
+diff --git a/core/src/mindustry/io/SaveVersion.java b/core/src/mindustry/io/SaveVersion.java
+index 805f6f78e3ec6897bba40d7e517611c5275506b4..c4caf6a77a04d84b5d2692cce4862c9b55e61654 100644
+--- a/core/src/mindustry/io/SaveVersion.java
++++ b/core/src/mindustry/io/SaveVersion.java
+@@ -128,7 +128,7 @@ public abstract class SaveVersion extends SaveFileReader{
+ 
+         writeStringMap(stream, result.merge(StringMap.of(
+             "saved", Time.millis(),
+-            "playtime", headless ? 0 : control.saves.getTotalPlaytime(),
++            "playtime", headless ? result.getLong("roomPlaytime", 0L) : control.saves.getTotalPlaytime(),
+             "build", Version.build,
+             "mapname", state.map.name(),
+             "wave", state.wave,
+diff --git a/core/src/mindustry/ui/RoomCampaignUI.java b/core/src/mindustry/ui/RoomCampaignUI.java
+index 3f18738d3fe7f8d2a4575ff66f2d0b1163bf6c03..c01d8f8bac38062d85c20553a2a93fc1a82ba3a1 100644
+--- a/core/src/mindustry/ui/RoomCampaignUI.java
++++ b/core/src/mindustry/ui/RoomCampaignUI.java
+@@ -18,19 +18,24 @@ public final class RoomCampaignUI{
+     private RoomCampaignUI(){}
+ 
+     public static String name(Sector sector){
+-        return sector.preset == null ? String.valueOf(sector.id) : sector.preset.localizedName;
++        return RoomClient.view(sector).name();
+     }
+ 
+     public static void projections(Planet planet, float alpha){
+         var planets = renderer.planets;
+         float iw = 16f;
+         for(Sector sec : planet.sectors){
+-            if(!RoomClient.visible(sec) || !RoomClient.base(sec) && (sec.preset == null || !sec.preset.requireUnlock)) continue;
++            if(!RoomClient.visible(sec)) continue;
++            Sector display = RoomClient.view(sec);
++            boolean locked = !display.hasBase() && sec.preset != null && sec.preset.requireUnlock && !sec.preset.unlockedHost();
++            var icon = display.isAttacked() ? Fonts.getLargeIcon("warning") :
++                locked ? Fonts.getLargeIcon("lock") :
++                display.info.contentIcon != null || display.info.icon != null ? display.icon() :
++                sec.preset != null && sec.preset.requireUnlock ? sec.preset.uiIcon : null;
++            if(icon == null) continue;
+             planets.drawPlane(sec, () -> {
+-                Draw.color(sec == state.getSector() ? Pal.accent : Color.white, alpha);
+-                var icon = sec.preset == null ? Fonts.getLargeIcon("terrain") :
+-                    !RoomClient.base(sec) && sec.preset.requireUnlock && !sec.preset.unlockedHost() ? Fonts.getLargeIcon("lock") : sec.preset.uiIcon;
+-                Draw.rect(icon, 0, 0, iw, iw);
++                Draw.color(display.isAttacked() ? mindustry.game.Team.sharded.color : Color.white, alpha);
++                Draw.rect(icon, 0, 0, iw, iw * icon.height / icon.width);
+             });
+         }
+         Draw.reset();
+diff --git a/core/src/mindustry/ui/dialogs/PlanetDialog.java b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+index e2fecc54cd463548381e6edd21366d85e14f597b..eb66b23632bee71edb73dfbbc1aca9db4ec65bcc 100644
+--- a/core/src/mindustry/ui/dialogs/PlanetDialog.java
++++ b/core/src/mindustry/ui/dialogs/PlanetDialog.java
+@@ -535,15 +535,12 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+     @Override
+     public void renderOverProjections(Planet planet){
+-        if(roomView()){
+-            Sector target = hovered == null ? selected : hovered;
+-            if(target != null && RoomClient.launchable(target)) planets.drawArcLine(planet, Vars.state.getSector().tile.v, target.tile.v);
+-            return;
+-        }
+         Sector hoverOrSelect = hovered != null ? hovered : selected;
+-        Sector launchFrom = hoverOrSelect != null && !hoverOrSelect.hasBase() ? findLauncher(hoverOrSelect) : null;
++        Sector launchFrom = roomView() ?
++            (hoverOrSelect != null && RoomClient.launchable(hoverOrSelect) ? Vars.state.getSector() : null) :
++            hoverOrSelect != null && !hoverOrSelect.hasBase() ? findLauncher(hoverOrSelect) : null;
+ 
+-        if(hoverOrSelect != null && !hoverOrSelect.hasBase() && launchFrom != null && hoverOrSelect != launchFrom && canSelect(hoverOrSelect)){
++        if(hoverOrSelect != null && !displaySector(hoverOrSelect).hasBase() && launchFrom != null && hoverOrSelect != launchFrom && canSelect(hoverOrSelect)){
+             planets.drawArcLine(planet, launchFrom.tile.v, hoverOrSelect.tile.v);
+         }
+ 
+@@ -552,7 +549,10 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         }
+ 
+         if(state.uiAlpha > 0.001f){
+-            for(Sector sec : planet.sectors){
++            Sector focus = displaySector(selected);
++            for(Sector original : planet.sectors){
++                if(roomView() && !RoomClient.visible(original)) continue;
++                Sector sec = displaySector(original);
+ 
+                 //draw shield arc
+                 if(sec.shieldTarget != null && !sec.isCaptured() && !sec.shieldTarget.isCaptured() && (planet.generator.allowLanding(sec) || planet.generator.allowLanding(sec.shieldTarget))){
+@@ -563,19 +563,19 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                     //draw vulnerable sector attack arc
+                     if(planet.campaignRules.sectorInvasion){
+                         for(Sector enemy : sec.near()){
+-                            if(enemy.hasEnemyBase() && (enemy.preset == null || !enemy.preset.requireUnlock)){
++                            if(displaySector(enemy).hasEnemyBase() && (enemy.preset == null || !enemy.preset.requireUnlock)){
+                                 planets.drawArcLine(planet, enemy.tile.v, sec.tile.v, Team.crux.color.write(Tmp.c2).a(state.uiAlpha), Color.clear, 0.24f, 110f, 25, 0.005f);
+                             }
+                         }
+                     }
+ 
+-                    if(selected != null && selected != sec && selected.hasBase()){
++                    if(focus != null && focus != sec && focus.hasBase()){
+                         //imports
+-                        if(sec.info.destination == selected && sec.info.anyExports()){
++                        if(sec.info.destination == focus && sec.info.anyExports()){
+                             planets.drawArc(planet, sec.tile.v, selected.tile.v, Color.gray.write(Tmp.c2).a(state.uiAlpha), Pal.accent.write(Tmp.c3).a(state.uiAlpha), 0.4f, 90f, 25);
+                         }
+                         //exports
+-                        if(selected.info.destination == sec && selected.info.anyExports()){
++                        if(focus.info.destination == sec && focus.info.anyExports()){
+                             planets.drawArc(planet, selected.tile.v, sec.tile.v, Pal.place.write(Tmp.c2).a(state.uiAlpha), Pal.accent.write(Tmp.c3).a(state.uiAlpha), 0.4f, 90f, 25);
+                         }
+                     }
+@@ -817,7 +817,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         c.clear();
+         c.visible(() -> !(graphics.isPortrait() && mobile) && mode != planetLaunch);
+         if(state.planet.sectors.contains(this::listedBase)){
+-            int attacked = roomView() ? 0 : state.planet.sectors.count(Sector::isAttacked);
++            int attacked = state.planet.sectors.count(s -> listedBase(s) && displaySector(s).isAttacked());
+ 
+             //sector notifications & search
+             c.top().right();
+@@ -841,6 +841,15 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         }
+     }
+ 
++    private Sector displaySector(Sector sector){
++        return roomView() ? RoomClient.view(sector) : sector;
++    }
++
++    private void eachImport(Sector sector, arc.func.Cons<Sector> action){
++        if(roomView()) RoomClient.eachImport(sector, action);
++        else sector.info.eachImport(sector.planet, action);
++    }
++
+     boolean listedBase(Sector sector){
+         return roomView() ? RoomClient.base(sector) : sector.hasBase();
+     }
+@@ -851,7 +860,11 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         notifs.clear();
+ 
+         var all = state.planet.sectors.select(this::listedBase);
+-        if(!roomView()) all.sort(Structs.comps(Structs.comparingBool(s -> !s.isAttacked()), Structs.comparingInt(s -> s.save == null ? 0 : -(int)s.save.meta.timePlayed)));
++        if(roomView()) all.sort((a, b) -> {
++            int order = Boolean.compare(displaySector(b).isAttacked(), displaySector(a).isAttacked());
++            return order != 0 ? order : Long.compare(RoomClient.played(b), RoomClient.played(a));
++        });
++        else all.sort(Structs.comps(Structs.comparingBool(s -> !s.isAttacked()), Structs.comparingInt(s -> s.save == null ? 0 : -(int)s.save.meta.timePlayed)));
+ 
+         notifs.pane(p -> {
+             Runnable[] readd = {null};
+@@ -870,7 +883,8 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             readd[0] = () -> {
+                 con.clearChildren();
+                 for(Sector sec : all){
+-                    String name = roomView() ? RoomCampaignUI.name(sec) : sec.name();
++                    Sector display = displaySector(sec);
++                    String name = display.name();
+                     if(listedBase(sec) && (searchText.isEmpty() || name.toLowerCase().contains(searchText.toLowerCase()))){
+                         con.button(t -> {
+                             t.marginRight(10f);
+@@ -880,7 +894,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                             t.table(head -> {
+                                 head.left().defaults();
+ 
+-                                if(!roomView() && sec.isAttacked()){
++                                if(display.isAttacked()){
+                                     head.image(Icon.warningSmall).update(i -> {
+                                         i.color.set(Pal.accent).lerp(Pal.remove, Mathf.absin(Time.globalTime, 9f, 1f));
+                                     }).padRight(4f);
+@@ -888,13 +902,13 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                                     head.image(sec.preset.uiIcon).size(iconSmall).padRight(4f);
+                                 }
+ 
+-                                String ic = roomView() || sec.iconChar() == null ? "" : sec.iconChar() + " ";
++                                String ic = display.iconChar() == null ? "" : display.iconChar() + " ";
+ 
+                                 head.add(ic + name).growX().wrap(true);
+                             }).growX().row();
+ 
+-                            if(!roomView() && sec.isAttacked()){
+-                                addSurvivedInfo(sec, t, true);
++                            if(display.isAttacked()){
++                                addSurvivedInfo(display, t, true);
+                             }
+                         }, Styles.underlineb, () -> {
+                             lookAt(sec);
+@@ -1113,7 +1127,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                 c.add(sector.preset.displayDescription()).width(420f).wrap().left().row();
+             }
+ 
+-            c.add(Core.bundle.get("sectors.time") + " [accent]" + sector.save.getPlayTime()).left().row();
++            c.add(Core.bundle.get("sectors.time") + " [accent]" + (roomView() ? arc.util.Strings.formatMillis(RoomClient.played(sector)) : sector.save.getPlayTime())).left().row();
+ 
+             if(sector.info.attempts > 0){
+                 c.add(Core.bundle.get("sectors.attempts") + " [accent]" + sector.info.attempts).left().row();
+@@ -1127,7 +1141,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                 c.add(Core.bundle.get("sectors.threat") + " [accent]" + sector.displayThreat()).left().row();
+             }
+ 
+-            if(sector.save != null && sector.info.resources.any()){
++            if((roomView() || sector.save != null) && sector.info.resources.any()){
+                 c.add("@sectors.resources").left().row();
+                 c.table(t -> {
+                     for(UnlockableContent uc : sector.info.resources){
+@@ -1137,7 +1151,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                 }).padLeft(10f).left().row();
+             }
+ 
+-            boolean lockdown = sector.isAttacked() && !sector.isBeingPlayed();
++            boolean lockdown = sector.isAttacked() && (roomView() ? RoomClient.standby(sector) : !sector.isBeingPlayed());
+ 
+             if(lockdown){
+                 c.add(UI.formatIcons(bundle.get("sector.lockdown"))).wrap().fillX().padBottom(10f).row();
+@@ -1157,7 +1171,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             //import
+             if(sector.hasBase()){
+                 displayItems(c, sector.info.imports, "@sectors.import", t -> {
+-                    sector.info.eachImport(sector.planet, other -> {
++                    eachImport(sector, other -> {
+                         String ic = other.iconChar();
+                         t.add(Iconc.rightOpen + " " + (ic == null || ic.isEmpty() ? "" : ic + " ") + other.name()).padLeft(10f).row();
+                     });
+@@ -1190,7 +1204,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+         dialog.addCloseButton();
+ 
+-        if(sector.hasBase()){
++        if(!roomView() && sector.hasBase()){
+             dialog.buttons.button("@sector.abandon", Icon.cancel, () -> abandonSectorConfirm(sector, dialog::hide));
+         }
+ 
+@@ -1234,7 +1248,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+     }
+ 
+     void updateSelected(){
+-        Sector sector = selected;
++        Sector sector = displaySector(selected);
+         Table stable = sectorTop;
+ 
+         if(sector == null){
+@@ -1247,14 +1261,10 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+         float x = stable.getX(Align.center), y = stable.getY(Align.center);
+         stable.clear();
+         stable.background(Styles.black6);
+-        if(roomView()){
+-            RoomCampaignUI.details(stable, sector, this::playSelected);
+-            return;
+-        }
+ 
+         stable.table(title -> {
+             title.add("[accent]" + sector.name() + (debugSelect && (sector.info.name != null || sector.preset != null) ? " [lightgray](" + sector.id + ")" : "")).padLeft(3);
+-            if(sector.preset == null || (!sector.preset.requireUnlock)){
++            if(!roomView() && (sector.preset == null || (!sector.preset.requireUnlock))){
+                 title.add().growX();
+ 
+                 title.button(Icon.pencilSmall, Styles.clearNonei, () -> {
+@@ -1270,6 +1280,10 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                 new TextureRegionDrawable(sector.info.contentIcon.uiIcon) :
+                 Icon.icons.get(sector.info.icon + "Small");
+ 
++            if(roomView()){
++                if(icon != null) title.image(icon).size(iconSmall).padLeft(4);
++                return;
++            }
+             title.button(icon == null ? Icon.noneSmall : icon, Styles.clearNonei, iconSmall, () -> {
+                 //TODO use IconSelectDialog
+                 new Dialog(""){{
+@@ -1337,17 +1351,17 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+         stable.image().color(Pal.accent).fillX().height(3f).pad(3f).row();
+ 
+-        boolean locked = isLocked(sector);
++        boolean locked = roomView() ? !sector.hasBase() && sector.preset != null && sector.preset.requireUnlock && !sector.preset.unlockedHost() && sector.preset.techNode != null : isLocked(sector);
+ 
+         if(locked){
+             stable.table(r -> {
+                 r.add("@complete").colspan(2).left();
+                 r.row();
+                 for(Objective o : sector.preset.techNode.objectives){
+-                    if(o.complete()) continue;
++                    if(roomView() ? RoomClient.objectiveMet(o) : o.complete()) continue;
+ 
+                     r.add("> " + o.display()).color(Color.lightGray).left();
+-                    r.image(o.complete() ? Icon.ok : Icon.cancel, o.complete() ? Color.lightGray : Color.scarlet).padLeft(3);
++                    r.image(Icon.cancel, Color.scarlet).padLeft(3);
+                     r.row();
+                 }
+             }).row();
+@@ -1357,7 +1371,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+ 
+         if(sector.isAttacked()){
+             addSurvivedInfo(sector, stable, false);
+-        }else if(sector.hasBase() && sector.planet.campaignRules.sectorInvasion && sector.near().contains(s -> s.hasEnemyBase() && (s.preset == null || !s.preset.requireUnlock))){
++        }else if(sector.hasBase() && sector.planet.campaignRules.sectorInvasion && sector.near().contains(s -> displaySector(s).hasEnemyBase() && (s.preset == null || !s.preset.requireUnlock))){
+             stable.add("@sectors.vulnerable");
+             stable.row();
+         }else if(!sector.hasBase() && sector.hasEnemyBase()){
+@@ -1365,7 +1379,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             stable.row();
+         }
+ 
+-        if(sector.save != null && sector.info.resources.any()){
++        if((roomView() || sector.save != null) && sector.info.resources.any()){
+             stable.table(t -> {
+                 t.add("@sectors.resources").padRight(4);
+                 for(UnlockableContent c : sector.info.resources){
+@@ -1381,7 +1395,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+             stable.button("@stats", Icon.info, Styles.cleart, () -> showStats(sector)).height(40f).fillX().row();
+         }
+ 
+-        if((sector.hasBase() && mode == look) || canSelect(sector) || (sector.preset != null && sector.preset.alwaysUnlocked) || debugSelect){
++        if((sector.hasBase() && mode == look) || canSelect(selected) || (sector.preset != null && sector.preset.alwaysUnlocked) || debugSelect){
+             if(Vars.showSectorSubmissions){
+                 String link = SectorSubmissions.getSectorThread(sector);
+                 if(link != null){
+@@ -1391,7 +1405,7 @@ public class PlanetDialog extends BaseDialog implements PlanetInterfaceRenderer{
+                 }
+             }
+ 
+-            boolean noCandidate = hasNoCandidate(sector);
++            boolean noCandidate = roomView() ? !sector.hasBase() && !RoomClient.launchable(selected) : hasNoCandidate(sector);
+ 
+             stable.button(
+                 mode == select ? "@sectors.select" :

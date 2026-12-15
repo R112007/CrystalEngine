@@ -59,6 +59,51 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
         Call.clientPacketReliable(peer, "crystal-room", locations.toString());
     }
 
+    private volatile String snapshot;
+    private long played, started;
+
+    public String sectorSnapshot(){ return snapshot; }
+
+    private long playTime(){
+        return played + (started == 0 ? 0 : Time.timeSinceMillis(started));
+    }
+
+    // Only the simulation thread reads live game objects. Other worlds consume the serialized copy.
+    private void updateSnapshot(){
+        if(!state.isCampaign()) return;
+        var info = JsonIO.copy(state.getSector().info, new SectorInfo());
+        var core = state.rules.defaultTeam.core();
+        info.items = new ItemSeq();
+        if(core != null) info.items.add(core.items);
+        info.hasCore = core != null;
+        info.wave = state.wave;
+        info.waves = state.rules.waves;
+        info.attack = state.rules.attackMode;
+        snapshot = sectorKey + "\n" + playTime() + "\n" + JsonIO.write(info);
+    }
+
+    private void sendSnapshot(Peer peer, String data){
+        if(data == null) return;
+        for(int pos = 0; pos < data.length();){
+            int end = Math.min(pos + 8000, data.length());
+            if(Character.isHighSurrogate(data.charAt(end - 1)) && end < data.length()) end--;
+            Call.clientPacketReliable(peer, "crystal-sector", (end == data.length() ? "=" : "+") + data.substring(pos, end));
+            pos = end;
+        }
+    }
+
+    private void sendSectors(Peer peer){
+        if(Time.timeSinceMillis(peer.lastSectors) < 500) return;
+        peer.lastSectors = Time.millis();
+        for(String name : ids) sendSnapshot(peer, worlds.get(name).sectorSnapshot());
+        if(local && progress != null) progress.standby.forEach((key, map) -> {
+            Fi info = directory.sibling(map).child("sector.json");
+            Fi time = source.sibling("standby").child(map).child("time.txt");
+            if(info.exists()) sendSnapshot(peer, key + "\n" + (time.exists() ? time.readString() : "0") + "\n" + info.readString());
+        });
+        Call.clientPacketReliable(peer, "crystal-sector", "done");
+    }
+
     private String[][] menuButtons(){
         String[][] buttons = new String[ids.length + 1][1];
         for(int i = 0; i < ids.length; i++){
@@ -70,6 +115,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
 
     private void loadWorld(Fi file) throws Exception{
         var meta = SaveIO.getMeta(file);
+        played = meta.timePlayed;
         if(context != null && meta.mods != null){
             for(String spec : meta.mods){
                 var mod = mods.getMod(spec.split(":", 2)[0]);
@@ -246,6 +292,8 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             if(!(p.con instanceof Peer peer) || !peer.hasConnected || request == null) return;
             if("sync".equals(request)){
                 sendMaps(peer);
+            }else if("sectors".equals(request)){
+                sendSectors(peer);
             }else if("menu".equals(request)){
                 showMaps.get(peer);
             }else if(request.startsWith("map ")){
@@ -371,6 +419,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             }
             if(state.rules.defaultTeam.core() == null) throw new IllegalArgumentException("Missing player core in " + file);
             if(state.isCampaign()) sectorKey = state.getSector().planet.name + "/" + state.getSector().id;
+            started = Time.millis();
             if(launch != null && !launch.key.equals(sectorKey)) throw new IllegalArgumentException("Sector mismatch");
             net.host(port);
             if(progress != null && state.isCampaign()){
@@ -531,6 +580,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
             ByteBuffer data = NetworkIO.writeServerData();
             listing = Arrays.copyOf(data.array(), data.position());
             lastListing = Time.millis();
+            updateSnapshot();
             if(launch != null && !ready.isDone()) persist();
             ready.complete(null);
         }
@@ -633,7 +683,9 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     }
 
     private void persist(){
-        SaveIO.save(save);
+        SaveOptions options = new SaveOptions();
+        options.extraTags = arc.struct.StringMap.of("roomPlaytime", playTime());
+        SaveIO.save(save, options);
         if(local && launch != null) source.sibling("links").child(id + ".txt").writeString(save.name());
         if(state.isCampaign() && source.sibling("host-progress.txt").exists()){
             directory.child("sector.json").writeString(JsonIO.write(state.getSector().info));
@@ -718,6 +770,7 @@ public final class Simulation implements WorldNode, Net.NetProvider, Application
     }
 
     private final class Peer extends NetConnection{
+        long lastSectors;
         final Link link;
         int menuSize;
         boolean menuOpen, transfer;
