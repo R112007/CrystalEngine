@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory)][string]$ClajSource,
     [int]$RelayPort = 17794,
-    [int]$RoomPort = 17795
+    [int]$RoomPort = 17795,
+    [string]$ClajJar
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $jar = Join-Path $root 'work/server/build/libs/server-release.jar'
 $build = ((Get-Content "$root/version.properties" | Where-Object { $_ -like 'mindustryVersion=*' }) -split '[=.]')[1]
 $source = (Resolve-Path -LiteralPath $ClajSource).Path
+if ($ClajJar) { $ClajJar = (Resolve-Path -LiteralPath $ClajJar).Path }
 $temp = Join-Path $root '.codex-temp'
 $folder = Join-Path $temp ('claj-' + [guid]::NewGuid().ToString('N'))
 $classes = Join-Path $folder 'classes'
@@ -71,6 +73,9 @@ try {
     $link = (Wait-TestOutput $room '^CRYSTAL_CLAJ claj://').Split(' ')[1]
     java --enable-preview -cp ".;$classes;$jar" ClajRoomTest $link $RoomPort $build
     if ($LASTEXITCODE) { throw 'Relay travel failed' }
+    if ($ClajJar) {
+        & "$PSScriptRoot/desktop-room.ps1" -ClajJar $ClajJar -RelayPort $RelayPort -Port ($RoomPort + 1) -Standby
+    }
 } finally {
     Pop-Location
     try { Stop-TestJvm $room 'stop' } finally {

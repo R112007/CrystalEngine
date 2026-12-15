@@ -22,6 +22,7 @@ public final class RoomHost{
     private static boolean hosting;
     private static volatile Process child;
     private static String ticket, endpoint;
+    static int roomPort;
 
     public static boolean running(){
         return hosting || child != null;
@@ -46,7 +47,9 @@ public final class RoomHost{
         return root;
     }
 
-    public static void start(HostDialog host){
+    public static void start(HostDialog host, int listenPort) throws IOException{
+        if(!Core.app.isDesktop() && mobile == null) throw new IOException("当前平台不支持开房，Android 房主需要 Android 13 或更高版本。");
+        if(net.active() || running()) throw new IOException("当前已联机或上一个房间仍在保存中。");
         try{
             Fi root = root();
             var catalog = new RoomCatalog(root, true);
@@ -58,7 +61,7 @@ public final class RoomHost{
             }
             var claj = mods.getMod("claj");
             String relay = mobile == null && claj != null && claj.enabled() ? Core.settings.getString("crystal-room-relay", "") : "";
-            open(host, root, catalog, imports, null, relay);
+            open(host, root, catalog, imports, null, relay, listenPort);
         }catch(Exception error){ ui.showException(error); }
     }
 
@@ -138,14 +141,14 @@ public final class RoomHost{
         var claj = mods.getMod("claj");
         var relay = new arc.scene.ui.TextField(Core.settings.getString("crystal-room-relay", ""));
         if(mobile == null && claj != null && claj.enabled()){
-            relay.setMessageText("可选 CLaJ 中继地址 host:port，留空仅直连");
+            relay.setMessageText("可选 CLaJ 中继地址 host:port，留空可在暂停菜单创建");
             body.add(relay).size(530f, 48f).row();
         }
-        dialog.buttons.button("保存配置", () -> open(host, root, catalog, imports, dialog, relay.getText().trim())).size(210f, 58f);
+        dialog.buttons.button("保存配置", () -> open(host, root, catalog, imports, dialog, relay.getText().trim(), 0)).size(210f, 58f);
         dialog.show();
     }
 
-    private static void open(HostDialog host, Fi root, RoomCatalog catalog, Map<String, Fi> imports, BaseDialog dialog, String relay){
+    private static void open(HostDialog host, Fi root, RoomCatalog catalog, Map<String, Fi> imports, BaseDialog dialog, String relay, int listenPort){
         if(player.name.trim().isEmpty()){ ui.showInfo("@noname"); return; }
         if(hosting || child != null){ ui.showInfo("上一个房间仍在运行或保存中。"); return; }
         if(catalog.entry == null){ ui.showInfo("请至少选择一个存档。"); return; }
@@ -181,13 +184,13 @@ public final class RoomHost{
             root.child("content-mods.txt").writeString(paths.toString());
             var saves = new RoomSaves(root);
             saves.prepare(() -> {
-                try{ startPrepared(host, root, relay, saves); }
+                try{ startPrepared(host, root, relay, saves, listenPort); }
                 catch(Exception e){ ui.showException(e); }
             });
         }catch(Exception e){ ui.showException(e); }
     }
 
-    private static void startPrepared(HostDialog host, Fi root, String relay, RoomSaves saves) throws Exception{
+    private static void startPrepared(HostDialog host, Fi root, String relay, RoomSaves saves, int listenPort) throws Exception{
         StringBuilder unlocked = new StringBuilder();
         for(ContentType type : ContentType.all){
             for(Content item : content.getBy(type)){
@@ -213,11 +216,12 @@ public final class RoomHost{
             }
         }
         root.child("host-progress.txt").writeString(paid.toString());
-        launch(root, Core.settings.getInt("port", port), relay, saves);
+        launch(root, listenPort, relay, saves);
         host.hide();
     }
 
     private static void launch(Fi root, int listenPort, String relay, RoomSaves saves) throws Exception{
+        roomPort = listenPort;
         if(mobile != null){
             String key = UUID.randomUUID().toString();
             mobile.start(root, listenPort, key, () -> {

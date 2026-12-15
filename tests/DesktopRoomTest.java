@@ -80,7 +80,8 @@ public class DesktopRoomTest{
             ui.host.show();
             // Simulate native launchers with an unusable java.class.path.
             System.setProperty("java.class.path", "missing.jar");
-            click("多地图联机");
+            if(ui.host.find(e -> e instanceof TextButton b && "多地图联机".contentEquals(b.getText())) != null) throw new AssertionError("Duplicate hosting button");
+            click(Core.bundle.get("host"));
 
         }
         Events.run(Trigger.update, DesktopRoomTest::update);
@@ -262,9 +263,40 @@ public class DesktopRoomTest{
         }
     }
 
+    static final boolean relay = new Fi("relay.txt").exists();
+
+    static boolean relayStarted;
+
+    static void relayRoom(boolean create){
+        try{
+            var loader = mods.getMod("claj").loader;
+            if(create){
+                ui.paused.show();
+                var button = (TextButton)ui.paused.cont.find(e -> e instanceof TextButton b && Core.bundle.get("claj.manage.name").contentEquals(b.getText()));
+                if(button != null) button.act(0f);
+                if(button == null || button.isDisabled()) throw new AssertionError("CLaJ management disabled");
+                ui.paused.hide();
+                var type = loader.loadClass("com.xpdustry.claj.api.Claj");
+                var cons = arc.func.Cons.class;
+                type.getMethod("createRoom", String.class, int.class, cons, cons, cons).invoke(type.getMethod("get").invoke(null),
+                    "127.0.0.1", Integer.parseInt(new Fi("relay.txt").readString().trim()),
+                    (arc.func.Cons<Object>)link -> sync.child("link").writeString(link.toString()),
+                    (arc.func.Cons<Object>)reason -> Log.info("CLaJ closed @", reason),
+                    (arc.func.Cons<Throwable>)error -> { throw new AssertionError(error); });
+            }else{
+                var join = loader.loadClass("com.xpdustry.claj.client.ClajUi").getField("join").get(null);
+                var type = loader.loadClass("com.xpdustry.claj.api.ClajLink");
+                join.getClass().getMethod("joinRoom", type).invoke(join, type.getMethod("fromString", String.class).invoke(null, sync.child("link").readString()));
+            }
+        }catch(Exception e){ throw new AssertionError(e); }
+    }
+
     static void update(){
         if(!owner && step == 0 && sync.child("host-ready").exists()){
-            ui.join.connect("127.0.0.1", port);
+            if(relay){
+                if(!sync.child("link").exists()) return;
+                relayRoom(false);
+            }else ui.join.connect("127.0.0.1", port);
             step = 1;
         }
         if(step == 5 && (!owner || sync.child("guest-done").exists())){
@@ -291,7 +323,7 @@ public class DesktopRoomTest{
                 mark("solo-restored");
                 state.set(mindustry.core.GameState.State.playing);
                 ui.host.show();
-                click("多地图联机");
+                ui.host.runHost();
                 step = 20;
                 since = Time.millis();
                 return;
@@ -318,7 +350,7 @@ public class DesktopRoomTest{
                 Blocks.router.techNode.finishedRequirements[0].amount = 3;
                 SectorPresets.frozenForest.sector.info.wasCaptured = true;
                 ui.host.show();
-                click("多地图联机");
+                click(Core.bundle.get("host"));
                 step = 20;
                 since = Time.millis();
                 return;
@@ -352,6 +384,10 @@ public class DesktopRoomTest{
             return;
         }
         if(player.admin != owner) throw new AssertionError("Wrong admin status");
+        if(owner && relay && !relayStarted && netClient.multiWorld && netClient.roomOwner){
+            relayStarted = true;
+            relayRoom(true);
+        }
         if(campaign){
             if(launch) launchUpdate();
             else campaignUpdate();

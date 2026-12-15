@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: R112007 <1828746771@qq.com>
+Date: Tue, 15 Dec 2026 09:39:18 +0800
+Subject: [PATCH 19/19] Route graphical hosting and CLaJ guests through
+ multi-map rooms
+
+---
+ core/src/mindustry/core/Control.java          |  3 +-
+ core/src/mindustry/core/NetClient.java        |  2 +
+ core/src/mindustry/net/ArcNetProvider.java    |  2 +
+ core/src/mindustry/net/Net.java               |  5 ++
+ core/src/mindustry/ui/dialogs/HostDialog.java | 57 +++----------------
+ 5 files changed, 18 insertions(+), 51 deletions(-)
+
+diff --git a/core/src/mindustry/core/Control.java b/core/src/mindustry/core/Control.java
+index db6e2f518f6480abff5361b2a4e632231c2ede80..1388ecd9a76a8072c4ff92e59ba60c7dd4c82542 100644
+--- a/core/src/mindustry/core/Control.java
++++ b/core/src/mindustry/core/Control.java
+@@ -149,8 +149,7 @@ public class Control implements ApplicationListener, Loadable{
+         Events.on(WorldLoadEvent.class, event -> app.post(() -> {
+             if(state.rules.pvp && !net.active() && !state.rules.pauseDisabled && !state.isEditor() && !ui.editor.isShown()){
+                 try{
+-                    net.host(port);
+-                    player.admin = true;
++                    net.host(settings.getInt("port", port));
+                 }catch(IOException e){
+                     ui.showException("@server.error", e);
+                     state.set(State.menu);
+diff --git a/core/src/mindustry/core/NetClient.java b/core/src/mindustry/core/NetClient.java
+index cf0ffcf9a429ee9e1a838c208f94e670c83cc502..cba611813b9a8742d7c6b24683a84e1232204662 100644
+--- a/core/src/mindustry/core/NetClient.java
++++ b/core/src/mindustry/core/NetClient.java
+@@ -104,6 +104,7 @@ public class NetClient implements ApplicationListener{
+             roomSectors.clear();
+             roomBlocked.clear();
+             roomOwner = value.startsWith("2-owner\n");
++            if(roomOwner) crystalengine.RoomRelay.ownerJoined();
+             if(!roomOwner && !value.startsWith("2\n")) return;
+             String[] locations = value.substring(value.indexOf('\n') + 1).split("\n", -1);
+             for(int i = 0; i < locations.length; i++){
+@@ -175,6 +176,7 @@ public class NetClient implements ApplicationListener{
+         });
+ 
+         net.handleClient(Disconnect.class, packet -> {
++            crystalengine.RoomRelay.leave();
+             RoomClient.clearViews();
+             if(quietReset) return;
+ 
+diff --git a/core/src/mindustry/net/ArcNetProvider.java b/core/src/mindustry/net/ArcNetProvider.java
+index a52344102c62a1fea7adcd4731b8055e23e6ee4d..916c80dc1bfbf8c29c6a0b935f1cd57d0651bd99 100644
+--- a/core/src/mindustry/net/ArcNetProvider.java
++++ b/core/src/mindustry/net/ArcNetProvider.java
+@@ -124,6 +124,7 @@ public class ArcNetProvider implements NetProvider{
+ 
+             @Override
+             public void connected(Connection connection){
++                if(crystalengine.RoomRelay.accept(connection)) return;
+                 String ip = connection.getRemoteAddressTCP().getAddress().getHostAddress();
+ 
+                 //kill connections above the limit to prevent spam
+@@ -161,6 +162,7 @@ public class ArcNetProvider implements NetProvider{
+ 
+             @Override
+             public void received(Connection connection, Object object){
++                if(crystalengine.RoomRelay.receive(connection, object)) return;
+                 if(!(connection.getArbitraryData() instanceof ArcConnection k)) return;
+ 
+                 if(packetSpamLimit > 0 && !k.packetRate.allow(3000, packetSpamLimit)){
+diff --git a/core/src/mindustry/net/Net.java b/core/src/mindustry/net/Net.java
+index 894684c2a761657490561f95268f983709b8b569..797b1b091127fed42f673db9cf523adad9893b03 100644
+--- a/core/src/mindustry/net/Net.java
++++ b/core/src/mindustry/net/Net.java
+@@ -188,6 +188,11 @@ public class Net{
+      * Host a server at an address.
+      */
+     public void host(int port) throws IOException{
++        // The room and its isolated worlds are headless. Local players always join as clients.
++        if(!headless){
++            crystalengine.RoomHost.start(ui.host, port);
++            return;
++        }
+         provider.hostServer(port);
+         active = true;
+         server = true;
+diff --git a/core/src/mindustry/ui/dialogs/HostDialog.java b/core/src/mindustry/ui/dialogs/HostDialog.java
+index f7d766668b8d8c04b0133df5ad495d57e19385cd..b25b083bf47cca04b3f81ff0035500ec0da40883 100644
+--- a/core/src/mindustry/ui/dialogs/HostDialog.java
++++ b/core/src/mindustry/ui/dialogs/HostDialog.java
+@@ -3,13 +3,9 @@ package mindustry.ui.dialogs;
+ import arc.*;
+ import arc.scene.ui.*;
+ import arc.util.*;
+-import mindustry.game.EventType.*;
+ import mindustry.gen.*;
+-import mindustry.net.*;
+ import mindustry.ui.*;
+ 
+-import java.util.*;
+-
+ import static mindustry.Vars.*;
+ 
+ public class HostDialog extends BaseDialog{
+@@ -37,15 +33,6 @@ public class HostDialog extends BaseDialog{
+             button.update(() -> button.getStyle().imageUpColor = player.color());
+         }).width(w).height(70f).pad(4).colspan(3);
+ 
+-        if(steam){
+-            cont.row();
+-
+-            cont.add().width(65f);
+-
+-            cont.check("@steam.friendsonly", !Core.settings.getBool("steampublichost2"), val -> Core.settings.put("steampublichost2", !val)).colspan(2).left()
+-                .with(c -> ui.addDescTooltip(c, "@steam.friendsonly.tooltip")).padBottom(15f).row();
+-        }
+-
+         cont.row();
+ 
+         TextField[] portField = {null};
+@@ -61,7 +48,7 @@ public class HostDialog extends BaseDialog{
+ 
+         cont.row();
+ 
+-        cont.add().width(65f);
++        cont.button("?", () -> ui.showInfo("@host.info")).size(65f, 70f).padRight(6f);
+ 
+         cont.button("@host", () -> {
+             if(Core.settings.getString("name").trim().isEmpty()){
+@@ -72,43 +59,15 @@ public class HostDialog extends BaseDialog{
+             runHost();
+         }).width(w).height(70f).disabled(b -> !portField[0].isValid());
+ 
+-        if(!steam){
+-            cont.button("?", () -> ui.showInfo("@host.info")).size(65f, 70f).padLeft(6f);
+-        }else{
+-            cont.add().size(65f, 70f).padLeft(6f);
+-        }
+-
+-        if(Core.app.isDesktop() || crystalengine.RoomHost.mobile != null){
+-            cont.row();
+-            cont.add().width(65f);
+-            cont.button("多地图联机", () -> crystalengine.RoomHost.start(this))
+-                .width(w).height(60f).padTop(8f).disabled(b -> !portField[0].isValid());
+-            cont.button(Icon.settings, () -> crystalengine.RoomHost.configure(this)).size(65f, 60f).padTop(8f).padLeft(6f).tooltip("房间配置");
+-        }
+-
+-        shown(() -> {
+-            if(!steam){
+-                Core.app.post(() -> Core.settings.getBoolOnce("hostinfo", () -> ui.showInfo("@host.info")));
+-            }
+-        });
++        cont.button(Icon.settings, () -> crystalengine.RoomHost.configure(this))
++            .size(65f, 70f).padLeft(6f).tooltip("房间配置");
+     }
+ 
+     public void runHost(){
+-        ui.loadfrag.show("@hosting");
+-        Time.runTask(5f, () -> {
+-            try{
+-                if(steam){
+-                    SteamAdmin.fetch();
+-                }
+-
+-                net.host(Core.settings.getInt("port", port));
+-                player.admin = true;
+-                Events.fire(new HostEvent());
+-            }catch(Exception e){
+-                ui.showException(e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("address already in use") ? "@server.error.addressinuse" : "@server.error", e);
+-            }
+-            ui.loadfrag.hide();
+-            hide();
+-        });
++        try{
++            net.host(Core.settings.getInt("port", port));
++        }catch(java.io.IOException e){
++            ui.showException(e);
++        }
+     }
+ }

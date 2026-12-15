@@ -1,4 +1,4 @@
-param([int]$Port = 17992, [string]$GuestJar, [switch]$Campaign, [switch]$Launch, [switch]$HostLaunch, [switch]$Standby)
+param([int]$Port = 17992, [string]$GuestJar, [string]$ClajJar, [int]$RelayPort = 17794, [switch]$Campaign, [switch]$Launch, [switch]$HostLaunch, [switch]$Standby)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $jar = Join-Path $root 'work/desktop/build/libs/Mindustry.jar'
@@ -6,6 +6,7 @@ $folder = Join-Path $root ('.codex-temp/sdl-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $folder | Out-Null
 Write-Output $folder
 if ($GuestJar) { $GuestJar = (Resolve-Path -LiteralPath $GuestJar).Path }
+if ($ClajJar) { $ClajJar = (Resolve-Path -LiteralPath $ClajJar).Path }
 $clients = @()
 Push-Location $folder
 try {
@@ -23,6 +24,11 @@ try {
     javac -cp $jar -d . "$root/tests/DesktopRoomTest.java"
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     foreach ($role in 'host','guest') {
+        if ($ClajJar) {
+            Set-Content relay.txt $RelayPort
+            New-Item -ItemType Directory -Path "$folder/$role/mods" -Force | Out-Null
+            Copy-Item -LiteralPath $ClajJar -Destination "$folder/$role/mods/claj.jar"
+        }
         $runtime = if ($role -eq 'guest' -and $GuestJar) { $GuestJar } else { $jar }
         $start = [Diagnostics.ProcessStartInfo]::new('java', "-Dnodiscord=true -Dmindustry.data.dir=`"$folder/$role`" -cp `".;$runtime`" DesktopRoomTest $role $Port")
         $start.WorkingDirectory = $folder
