@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$ClajSource,
     [int]$RelayPort = 17794,
     [int]$RoomPort = 17795,
+    [switch]$BundledClaj,
     [string]$ClajJar
 )
 $ErrorActionPreference = 'Stop'
@@ -73,8 +74,8 @@ try {
     $link = (Wait-TestOutput $room '^CRYSTAL_CLAJ claj://').Split(' ')[1]
     java --enable-preview -cp ".;$classes;$jar" ClajRoomTest $link $RoomPort $build
     if ($LASTEXITCODE) { throw 'Relay travel failed' }
-    if ($ClajJar) {
-        & "$PSScriptRoot/desktop-room.ps1" -ClajJar $ClajJar -RelayPort $RelayPort -Port ($RoomPort + 1) -Standby
+    if ($ClajJar -or $BundledClaj) {
+        & "$PSScriptRoot/desktop-room.ps1" -BundledClaj:$BundledClaj -ClajJar $ClajJar -RelayPort $RelayPort -Port ($RoomPort + 1) -Standby
     }
 } finally {
     Pop-Location

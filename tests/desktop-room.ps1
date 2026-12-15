@@ -1,4 +1,4 @@
-param([int]$Port = 17992, [string]$GuestJar, [string]$ClajJar, [int]$RelayPort = 17794, [switch]$Campaign, [switch]$Launch, [switch]$HostLaunch, [switch]$Standby)
+param([int]$Port = 17992, [string]$GuestJar, [string]$ClajJar, [switch]$BundledClaj, [int]$RelayPort = 17794, [switch]$Campaign, [switch]$Launch, [switch]$HostLaunch, [switch]$Standby)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $jar = Join-Path $root 'work/desktop/build/libs/Mindustry.jar'
@@ -24,8 +24,10 @@ try {
     javac -cp $jar -d . "$root/tests/DesktopRoomTest.java"
     if ($LASTEXITCODE) { throw 'Compilation failed' }
     foreach ($role in 'host','guest') {
-        if ($ClajJar) {
+        if ($ClajJar -or $BundledClaj) {
             Set-Content relay.txt $RelayPort
+        }
+        if ($ClajJar) {
             New-Item -ItemType Directory -Path "$folder/$role/mods" -Force | Out-Null
             Copy-Item -LiteralPath $ClajJar -Destination "$folder/$role/mods/claj.jar"
         }

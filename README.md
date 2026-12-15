@@ -50,7 +50,9 @@ Android 房主需要 Android 13（API 33）或更高版本。开房时自动加�
 
 Android 房间启动时会检查房主选用的模组能否加载，并按内部名检查存档记录的模组是否齐全。更换模组版本前请备份房间存档。已在 API 37 模拟器内用 Crystal 1.1.3 验证双地图启动、双客户端切图、保存和重新载入。尚未验证实体手机和完整的图形界面操作。
 
-启用 CLaJ 模组后，房主先点「创建」，进入游戏后在暂停菜单打开 CLaJ 房间管理，创建邀请链接。加入者用 CLaJ 打开链接即可和直连玩家进入同一房间。桌面房主也可以提前在齿轮配置中保存中继地址 `host:port`，由房间自动创建邀请。已在桌面端用 CLaJ 2.4.5 和本地中继验证独立切图。公共中继和 Android 实机尚未验证。当前托管不创建 Steam 大厅。
+桌面发行包和 Android 客户端首次启动时从包内安装官方 CLaJ 2.4.5，无需访问 GitHub。已有版本、禁用状态和已有自定义列表会保留。安装后卸载不会自动重装，清除游戏设置会重置安装标记。新安装且没有自定义列表时，会把该版本的 8 个公共中继写入自定义服务器，在线列表超时也可手动选择。中继可用性随网络变化。独立服务器跳过安装。作者署名、许可和对应源码地址见 defaults/claj/NOTICE.txt 和 LICENSE.txt，发布时请在下载处同时提供对应源码。
+
+启用 CLaJ 模组后，房主先点「创建」，进入游戏后在暂停菜单打开 CLaJ 房间管理，创建邀请链接。加入者用 CLaJ 打开链接即可和直连玩家进入同一房间。桌面房主也可以提前在齿轮配置中保存中继地址 `host:port`，由房间自动创建邀请。已在桌面端用 CLaJ 2.4.5 和本地中继验证独立切图。本次自动安装测试使用本地中继，Android 实机尚未验证。当前托管不创建 Steam 大厅。
 
 ### 独立服务器与验证
 
@@ -72,7 +74,7 @@ java -cp "D:\CrystalEngine\work\server\build\libs\server-release.jar" crystaleng
 ./tests/desktop-room.ps1 -Standby
 ~~~
 
-使用 PowerShell 7 和 JDK 21 执行 `./tests/claj-room.ps1 -ClajSource D:\src\claj`，参数指向 CLaJ 2.4.5 源码目录（已测提交 `c5bc107`）。脚本编译并启动本地中继和房间，默认端口分别为 17794 和 17795，结束时清理测试进程和临时目录。加上 `-ClajJar "$env:APPDATA/Mindustry/mods/claj-client.jar"` 可用两台桌面客户端通过该中继测试战役切图和重新开房。
+使用 PowerShell 7 和 JDK 21 执行 `./tests/claj-room.ps1 -ClajSource D:\src\claj`，参数指向 CLaJ 2.4.5 源码目录（已测提交 `c5bc107`）。脚本编译并启动本地中继和房间，默认端口分别为 17794 和 17795，结束时清理测试进程和临时目录。加上 `-BundledClaj` 测试两份空白客户端自动安装，或加上 `-ClajJar "$env:APPDATA/Mindustry/mods/claj-client.jar"` 可用两台桌面客户端通过该中继测试战役切图和重新开房。
 
 ## 目录与版本
 

@@ -1,0 +1,5 @@
+CLaJ 2.4.5 by ZetaMap and xzxADIxzx, copyright 2025-2026 Xpdustry
+Unmodified claj-client.jar and public-servers.hjson. GNU GPL v3 or later, see LICENSE.txt.
+Project https://github.com/xpdustry/claj
+Release https://github.com/xpdustry/claj/releases/tag/2.4.5
+Corresponding source https://codeload.github.com/xpdustry/claj/zip/b81a0d04d28b0fc6f2eea62239912b0b046d895a
